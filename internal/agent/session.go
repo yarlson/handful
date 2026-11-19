@@ -24,16 +24,22 @@ import (
 // the real one (the task's notification) itself.
 const taskTurnPrompt = "[task] A background task reported."
 
-// sessionKey names a Claude session: a bot's main chat, its seat in a room, or its turns in one
-// role on a step of a team's board (step), which run beside the seat's.
+// sessionKey names a Claude session: a bot's main chat, its seat in a room, its turns in one
+// role on a step of a team's board (step), which run beside the seat's, or one event run of a
+// routine (run, the run's turn id), which ends with the run.
 type sessionKey struct {
 	botID, roomID string
 	step          core.Step
+	run           string
 }
 
 // turnKey names the Claude session that the bot's turn t runs in.
 func turnKey(botID string, t core.Turn) sessionKey {
-	return sessionKey{botID: botID, roomID: t.RoomID, step: core.StepOf(t)}
+	k := sessionKey{botID: botID, roomID: t.RoomID, step: core.StepOf(t)}
+	if t.Event {
+		k.run = t.ID
+	}
+	return k
 }
 
 // seat names the session of the bot's chat or room seat that k belongs to.
@@ -126,6 +132,19 @@ func (r *Runner) onInit(ctx context.Context, s *session, cur *activeTurn, model 
 	return cur
 }
 
+// noteLimitStop records that a limit of an event run, its turns or its spending, ended the run.
+func (a *activeTurn) noteLimitStop(ev streamEvent) {
+	if a == nil || ev.Type != "result" {
+		return
+	}
+	switch ev.Subtype {
+	case "error_max_turns":
+		a.out.stop = core.StopTurns
+	case "error_max_budget_usd":
+		a.out.stop = core.StopBudget
+	}
+}
+
 // turnID is the id of the active turn; "" when there is none.
 func (a *activeTurn) turnID() string {
 	if a == nil {
@@ -154,7 +173,7 @@ func (r *Runner) sendCommand(ctx context.Context, key sessionKey, bot core.Bot, 
 	if err != nil {
 		return outcome{}, err
 	}
-	c := &command{turn: t, rc: runContext{BotID: bot.ID, BotName: bot.Name, TurnID: t.ID, RoomID: key.roomID, Hops: t.Hops, BoardRole: t.BoardRole, UserPost: t.FromUserPost(), UserChat: fromUserChat(t, key.roomID), Post: flags.post}, flags: flags, done: make(chan outcome, 1)}
+	c := &command{turn: t, rc: runContext{BotID: bot.ID, BotName: bot.Name, TurnID: t.ID, RoomID: key.roomID, Hops: t.Hops, BoardRole: t.BoardRole, UserPost: t.FromUserPost(), UserChat: fromUserChat(t, key.roomID), Post: flags.post, Event: flags.event}, flags: flags, done: make(chan outcome, 1)}
 	s, err := r.claimSession(ctx, key, bot, c, startArgs)
 	if err != nil {
 		return outcome{}, err
@@ -421,6 +440,7 @@ func (r *Runner) serve(s *session, cmd *exec.Cmd, stdout io.Reader, stderr *limi
 		}
 		r.recordPlanWindows(s.key.botID, ev.RateLimitInfo)
 		r.noteRequest(s, ev)
+		cur.noteLimitStop(ev)
 		switch ev.Type {
 		case "command_lifecycle":
 			r.mu.Lock()
@@ -596,7 +616,7 @@ func (r *Runner) startTask(s *session) *activeTurn {
 		r.log.Error("record task turn", "bot", s.key.botID, "err", err)
 		return nil
 	}
-	r.tokens.set(s.token, runContext{BotID: s.bot.ID, BotName: s.bot.Name, TurnID: t.ID, RoomID: s.key.roomID, Hops: t.Hops, Post: s.flags.post})
+	r.tokens.set(s.token, runContext{BotID: s.bot.ID, BotName: s.bot.Name, TurnID: t.ID, RoomID: s.key.roomID, Hops: t.Hops, Post: s.flags.post, Event: s.flags.event})
 	r.mu.Lock()
 	markBusy(s)
 	s.waking = true
@@ -693,15 +713,25 @@ func (r *Runner) setTasks(s *session, list []streamTask) {
 
 // closeIfIdle closes the session's stdin when no turn and no task needs the
 // process any more. The process then finishes what it still has and exits.
+// An event run's session ends with its run: Claude Code stops its background
+// tasks without waking the model for them.
 func (r *Runner) closeIfIdle(s *session) {
+	event := s.key.run != ""
 	r.mu.Lock()
-	idle := s.open && len(s.pending) == 0 && !s.waking && len(s.tasks) == 0
+	idle := s.open && len(s.pending) == 0 && (event || !s.waking && len(s.tasks) == 0)
 	if idle {
 		s.open, s.lastOutput = false, time.Now()
 	}
 	r.mu.Unlock()
 	if !idle {
 		return
+	}
+	if event {
+		if err := s.write(endSessionMessage(s.key.run)); err != nil {
+			r.log.Warn("end the session of an event run", "bot", s.key.botID, "turn", s.key.run, "err", err)
+			r.stopSession(s)
+			return
+		}
 	}
 	if err := s.stdin.Close(); err != nil {
 		r.log.Warn("close claude stdin", "bot", s.key.botID, "err", err)

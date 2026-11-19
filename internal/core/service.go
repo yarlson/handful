@@ -105,6 +105,9 @@ type Turn struct {
 	// Decision marks a lead turn that decides on GoalID, a task in the team's
 	// inbox: it runs whatever the task's state, and no goal pays for it.
 	Decision bool
+	// Event marks an event run of a routine (eventruns.go): it runs in a Claude session of its
+	// own, with fewer tools, after the bot's other queued turns.
+	Event bool
 }
 
 // Transcript is where the turn shows its activity, approvals and failures: its room, or the
@@ -962,12 +965,16 @@ func (s *Service) QueuedTurns(ctx context.Context, limit int) ([]Turn, error) {
 func toTurns(rows []db.Turn) []Turn {
 	turns := make([]Turn, 0, len(rows))
 	for _, r := range rows {
-		turns = append(turns, Turn{
-			ID: r.ID, BotID: r.BotID, Source: r.Source, Prompt: r.Prompt, RoomID: r.RoomID, Hops: r.Hops,
-			GoalID: r.GoalID, ItemID: r.ItemID, BoardRole: r.BoardRole, Decision: r.Decision == 1,
-		})
+		turns = append(turns, toTurn(r))
 	}
 	return turns
+}
+
+func toTurn(r db.Turn) Turn {
+	return Turn{
+		ID: r.ID, BotID: r.BotID, Source: r.Source, Prompt: r.Prompt, RoomID: r.RoomID, Hops: r.Hops,
+		GoalID: r.GoalID, ItemID: r.ItemID, BoardRole: r.BoardRole, Decision: r.Decision == 1,
+	}
 }
 
 // QueuedTurnsPage returns up to page queued turns, oldest first, after the first skip: the
@@ -977,7 +984,13 @@ func (s *Service) QueuedTurnsPage(ctx context.Context, leads bool, skip, page in
 	if err != nil {
 		return nil, fmt.Errorf("list queued turns: %w", err)
 	}
-	return toTurns(rows), nil
+	turns := make([]Turn, 0, len(rows))
+	for _, r := range rows {
+		t := toTurn(r.Turn)
+		t.Event = r.Event
+		turns = append(turns, t)
+	}
+	return turns, nil
 }
 
 // StartTurn marks a queued turn as running. It returns false when the turn

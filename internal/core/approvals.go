@@ -40,6 +40,8 @@ type approvalBody struct {
 	DecidedOn string `json:"decidedOn,omitempty"`
 	// Expiry is the cause of an expired card; cards from before it was stored have none.
 	Expiry string `json:"expiry,omitempty"`
+	// Run names the routine and the trigger of the event run that asks; "" for other turns.
+	Run string `json:"run,omitempty"`
 }
 
 // approvalWaiters connects a pending approval card to the worker that waits on it.
@@ -124,6 +126,8 @@ type ApprovalRequest struct {
 	TurnID       string
 	Tool         string
 	Input        json.RawMessage
+	// Event is the event run that asks; nil for other turns.
+	Event *EventRun
 }
 
 // RequestApproval asks the user whether the bot may use a tool. A standing
@@ -144,6 +148,9 @@ func (s *Service) RequestApproval(ctx context.Context, req ApprovalRequest) (boo
 		return false, "No turn is running, so the user cannot be asked; ask again in a turn.", nil
 	}
 	body := approvalBody{Tool: tool, Input: input, Status: "pending"}
+	if req.Event != nil {
+		body.Run = fmt.Sprintf("Routine %q, started by %s", req.Event.RoutineName, req.Event.StartedBy)
+	}
 	transcript := req.TranscriptID
 	if transcript != botID {
 		body.Bot = req.BotName
@@ -172,8 +179,11 @@ func (s *Service) RequestApproval(ctx context.Context, req ApprovalRequest) (boo
 
 // granted reports whether a standing grant answers the request. A grant of
 // Write or Edit does not answer for a file that sets bots up: the user sees
-// each such change.
+// each such change. Grants answer for an event run only when its routine lets them.
 func (s *Service) granted(ctx context.Context, req ApprovalRequest) (bool, error) {
+	if req.Event != nil && !req.Event.Limits.AllowGrants {
+		return false, nil
+	}
 	grants, err := s.ToolGrants(ctx, req.BotID)
 	if err != nil || !slices.Contains(grants, req.Tool) {
 		return false, err

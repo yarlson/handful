@@ -209,6 +209,28 @@ type Routine struct {
 	LastRunBy sql.NullString `json:"last_run_by"`
 }
 
+type RoutineLimit struct {
+	RoutineID    string  `json:"routine_id"`
+	MaxTurns     int64   `json:"max_turns"`
+	MaxBudgetUsd float64 `json:"max_budget_usd"`
+	AllowGrants  int64   `json:"allow_grants"`
+}
+
+type RoutineRun struct {
+	TurnID       string  `json:"turn_id"`
+	BotID        string  `json:"bot_id"`
+	RoutineID    string  `json:"routine_id"`
+	RoutineName  string  `json:"routine_name"`
+	StartedBy    string  `json:"started_by"`
+	MaxTurns     int64   `json:"max_turns"`
+	MaxBudgetUsd float64 `json:"max_budget_usd"`
+	AllowGrants  int64   `json:"allow_grants"`
+	SessionID    string  `json:"session_id"`
+	Stop         string  `json:"stop"`
+	Reported     int64   `json:"reported"`
+	CreatedAt    int64   `json:"created_at"`
+}
+
 type RoutineTurn struct {
 	TurnID    string `json:"turn_id"`
 	RoutineID string `json:"routine_id"`

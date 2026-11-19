@@ -107,9 +107,11 @@ ON CONFLICT (bot_id, client_nonce) DO NOTHING
 RETURNING *;
 
 -- name: HasQueuedRoutineTurn :one
+-- Whether a scheduled or on-demand run of the routine waits in the queue; its event runs do not count.
 SELECT EXISTS (
   SELECT 1 FROM routine_turns rt JOIN turns t ON t.id = rt.turn_id
   WHERE rt.routine_id = ? AND t.status = 'queued'
+    AND NOT EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.turn_id = t.id)
 ) AS queued;
 
 -- name: LinkRoutineTurn :exec
@@ -121,11 +123,54 @@ WHERE status = 'queued' AND id IN (SELECT turn_id FROM routine_turns WHERE routi
 
 -- name: ListQueuedTurnsPage :many
 -- One page of the queued turns in queue order: the leads' board turns when leads is 1, the
--- others when it is 0.
-SELECT * FROM turns
+-- others when it is 0. Event runs of routines come after every other turn.
+SELECT sqlc.embed(turns), EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.turn_id = turns.id) AS event
+FROM turns
 WHERE status = 'queued' AND (board_role IN ('lead', 'retro')) = CAST(sqlc.arg(leads) AS INTEGER)
-ORDER BY created_at, rowid
+ORDER BY event, created_at, turns.rowid
 LIMIT sqlc.arg(page) OFFSET sqlc.arg(skip);
+
+-- name: InsertRoutineRun :exec
+INSERT INTO routine_runs (turn_id, bot_id, routine_id, routine_name, started_by, max_turns, max_budget_usd, allow_grants, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: GetRoutineRun :one
+SELECT * FROM routine_runs WHERE turn_id = ?;
+
+-- name: EventRunTimeAtRank :one
+-- The start of the event run at rank skip (0 is the newest) among the runs since since, of
+-- routine routine_id, or of every routine when routine_id is empty. No row: fewer runs than skip+1.
+SELECT created_at FROM routine_runs
+WHERE created_at > sqlc.arg(since) AND (CAST(sqlc.arg(routine_id) AS TEXT) = '' OR routine_id = sqlc.arg(routine_id))
+ORDER BY created_at DESC
+LIMIT 1 OFFSET sqlc.arg(skip);
+
+-- name: SetRoutineRunSession :exec
+UPDATE routine_runs SET session_id = ? WHERE turn_id = ?;
+
+-- name: SetRoutineRunStop :exec
+UPDATE routine_runs SET stop = ? WHERE turn_id = ?;
+
+-- name: ListUnreportedRoutineRuns :many
+-- The bot's event runs that ended and that its main session was not told of, oldest first.
+SELECT rr.turn_id, rr.routine_id, rr.routine_name, rr.started_by, rr.max_turns, rr.stop, t.status
+FROM routine_runs rr JOIN turns t ON t.id = rr.turn_id
+WHERE rr.bot_id = ? AND rr.reported = 0 AND t.status IN ('done', 'failed', 'interrupted')
+ORDER BY rr.created_at, rr.rowid
+LIMIT sqlc.arg(page);
+
+-- name: MarkRoutineRunsReported :exec
+UPDATE routine_runs SET reported = 1 WHERE turn_id IN (sqlc.slice(ids));
+
+-- name: GetRoutineLimits :one
+SELECT * FROM routine_limits WHERE routine_id = ?;
+
+-- name: ListRoutineLimitsOfBot :many
+SELECT l.* FROM routine_limits l JOIN routines r ON r.id = l.routine_id WHERE r.bot_id = ?;
+
+-- name: SetRoutineLimits :exec
+INSERT INTO routine_limits (routine_id, max_turns, max_budget_usd, allow_grants) VALUES (?, ?, ?, ?)
+ON CONFLICT (routine_id) DO UPDATE SET max_turns = excluded.max_turns, max_budget_usd = excluded.max_budget_usd, allow_grants = excluded.allow_grants;
 
 -- name: GetTurnByNonce :one
 SELECT * FROM turns WHERE bot_id = ? AND client_nonce = ?;

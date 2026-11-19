@@ -907,16 +907,17 @@ func (s *server) createRoutine(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) updateRoutine(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Name     *string `json:"name"`
-		Prompt   *string `json:"prompt"`
-		Schedule *string `json:"schedule"`
-		Enabled  *bool   `json:"enabled"`
+		Name     *string             `json:"name"`
+		Prompt   *string             `json:"prompt"`
+		Schedule *string             `json:"schedule"`
+		Enabled  *bool               `json:"enabled"`
+		Limits   *core.RoutineLimits `json:"limits"`
 	}
 	if err := decode(r, &in); err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	routine, err := s.svc.UpdateRoutine(r.Context(), r.PathValue("id"), core.RoutinePatch{Name: in.Name, Prompt: in.Prompt, Schedule: in.Schedule, Enabled: in.Enabled}, "")
+	routine, err := s.svc.UpdateRoutine(r.Context(), r.PathValue("id"), core.RoutinePatch{Name: in.Name, Prompt: in.Prompt, Schedule: in.Schedule, Enabled: in.Enabled, Limits: in.Limits}, "")
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -924,8 +925,16 @@ func (s *server) updateRoutine(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, routine)
 }
 
+// runRoutine runs a routine now; text, when not blank, makes the run an event run.
 func (s *server) runRoutine(w http.ResponseWriter, r *http.Request) {
-	turnID, err := s.svc.RunRoutineNow(r.Context(), r.PathValue("id"), "", 0)
+	var in struct {
+		Text string `json:"text"`
+	}
+	if err := decodeOptional(r, &in); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	turnID, err := s.svc.RunRoutineForUser(r.Context(), r.PathValue("id"), in.Text)
 	if err != nil {
 		s.fail(w, r, err)
 		return

@@ -97,7 +97,8 @@ type runningTurn struct {
 	roomID string
 	work   bool   // a work or review turn on a step: not conversation
 	goalID string // set for a board turn: the goal it works for
-	board  bool   // a board turn: it counts toward the board turns' cap
+	board  bool   // a board turn: it counts toward the background turns' cap
+	event  bool   // an event run of a routine: it counts toward the background turns' cap
 	since  time.Time
 }
 
@@ -498,7 +499,7 @@ func (r *Runner) activeLocked() int {
 // startLocked runs turn t, which StartTurn marked running. r.mu is held.
 func (r *Runner) startLocked(ctx context.Context, t core.Turn) {
 	turnCtx, cancel := context.WithCancelCause(ctx)
-	r.running[t.BotID] = runningTurn{cancel: cancel, roomID: t.RoomID, work: stepTurn(t), goalID: t.GoalID, board: boardTurn(t), since: time.Now()}
+	r.running[t.BotID] = runningTurn{cancel: cancel, roomID: t.RoomID, work: stepTurn(t), goalID: t.GoalID, board: boardTurn(t), event: t.Event, since: time.Now()}
 	r.publish(t.BotID, true)
 	if t.RoomID != "" {
 		r.publish(t.RoomID, true)
@@ -534,11 +535,11 @@ func (r *Runner) mayStartLocked(ctx context.Context, t core.Turn) bool {
 	if !r.teamAllows(ctx, t) {
 		return false
 	}
-	if !boardTurn(t) {
+	if !boardTurn(t) && !t.Event {
 		return true
 	}
-	// Board turns leave a slot for the user's other chats.
-	if r.boardTurnsLocked() >= max(1, r.cfg.MaxParallel-1) {
+	// Board turns and event runs leave a slot for the user's other chats.
+	if r.backgroundTurnsLocked() >= max(1, r.cfg.MaxParallel-1) {
 		return false
 	}
 	if t.GoalID == "" {
@@ -562,10 +563,11 @@ func (r *Runner) teamAllows(ctx context.Context, t core.Turn) bool {
 	return ok
 }
 
-func (r *Runner) boardTurnsLocked() int {
+// backgroundTurnsLocked counts the running board turns and event runs. r.mu is held.
+func (r *Runner) backgroundTurnsLocked() int {
 	n := 0
 	for _, rt := range r.running {
-		if rt.board {
+		if rt.board || rt.event {
 			n++
 		}
 	}
@@ -589,9 +591,12 @@ type outcome struct {
 	authFailed    bool  // Claude Code found no valid login
 	usageLimit    bool  // Claude Code reported the usage_limit_reached API error
 	limitResetsAt int64 // Unix seconds when the usage limit resets; 0 when not reported
+	// stop is the limit of an event run that ended it, core.StopTurns or core.StopBudget; ""
+	// for none. A run that a limit ends did not fail.
+	stop string
 }
 
-func (o outcome) failed() bool { return o.exitErr != nil || o.resultError }
+func (o outcome) failed() bool { return o.exitErr != nil || o.resultError && o.stop == "" }
 
 // noteAPIError records a usage limit error of an assistant or result event,
 // a model that Claude Code could not run, and a failed login.
@@ -758,6 +763,13 @@ func (r *Runner) runTurnOnce(ctx context.Context, bot core.Bot, t core.Turn, run
 // or the turn's context update, unless a compaction made the record anew: in
 // this turn, or in a task turn after this one was prepared.
 func (r *Runner) finishDelivery(ctx context.Context, bot core.Bot, t core.Turn, run claudeRun, delivered delivery, out outcome) {
+	if t.Event {
+		r.finishEventRun(ctx, t, out)
+		return
+	}
+	if err := r.svc.MarkEventRunsReported(ctx, delivered.eventRuns); err != nil {
+		r.log.Error("mark event runs reported", "turn", t.ID, "err", err)
+	}
 	if err := r.svc.AckInbox(ctx, delivered.inbox); err != nil {
 		r.log.Error("acknowledge inbox", "turn", t.ID, "err", err)
 	}
@@ -774,6 +786,17 @@ func (r *Runner) finishDelivery(ctx context.Context, bot core.Bot, t core.Turn, 
 	}
 	if t.Source == core.SourceUser && strings.TrimSpace(out.resultText) != "" {
 		r.deliverFinalText(ctx, bot, t, run, out)
+	}
+}
+
+// finishEventRun records the limit that ended event run t, if one did. An event run has no
+// inbox, room or known prompt to mark, and its final text stays in its own session.
+func (r *Runner) finishEventRun(ctx context.Context, t core.Turn, out outcome) {
+	if out.stop == "" {
+		return
+	}
+	if err := r.svc.StopEventRun(ctx, t.ID, out.stop); err != nil {
+		r.log.Error("record the stop of an event run", "turn", t.ID, "err", err)
 	}
 }
 
@@ -800,6 +823,8 @@ type delivery struct {
 	inbox   []core.InboxMessage // held direct messages
 	roomSeq int64               // seq of the last room message, for a room turn
 	known   core.KnownPrompt    // what was stored for the session when the turn was prepared
+	// eventRuns are the ended event runs that the turn tells the bot's main session of.
+	eventRuns []string
 }
 
 // prepare builds the claude invocation for the turn. It starts a new Claude
@@ -810,6 +835,10 @@ func (r *Runner) prepare(ctx context.Context, bot core.Bot, t core.Turn) (claude
 	flags, err := r.runSettings(ctx, bot, t)
 	if err != nil {
 		return claudeRun{}, delivery{}, err
+	}
+	if t.Event {
+		run, err := r.prepareEventRun(ctx, bot, t, flags, now)
+		return run, delivery{}, err
 	}
 	// The item is being done from now on, so the prompt shows it that way.
 	if t.BoardRole == core.RoleWork {
@@ -834,12 +863,16 @@ func (r *Runner) prepare(ctx context.Context, bot core.Bot, t core.Turn) (claude
 	if err != nil {
 		return claudeRun{}, delivery{}, err
 	}
+	ended, err := r.endedEventRuns(ctx, bot, t)
+	if err != nil {
+		return claudeRun{}, delivery{}, err
+	}
 	key := turnKey(bot.ID, t)
 	known, err := r.svc.KnownPrompt(ctx, bot.ID, key.transcript(), key.step)
 	if err != nil {
 		return claudeRun{}, delivery{}, err
 	}
-	delivered := delivery{inbox: inbox, roomSeq: update.LastSeq, known: known}
+	delivered := delivery{inbox: inbox, roomSeq: update.LastSeq, known: known, eventRuns: eventRunIDs(ended)}
 	sessionID := bot.ClaudeSessionID
 	if t.RoomID != "" {
 		sessionID = update.Seat.ClaudeSessionID
@@ -847,7 +880,7 @@ func (r *Runner) prepare(ctx context.Context, bot core.Bot, t core.Turn) (claude
 	system := systemPrompt(pc)
 	changes := contextUpdate(known, sessionID, system)
 	run := claudeRun{
-		Prompt:       timestampLine(now) + changes + questions + inboxBlock(inbox) + heldOverflow(more) + prompt,
+		Prompt:       timestampLine(now) + changes + questions + eventRunNotes(ended) + inboxBlock(inbox) + heldOverflow(more) + prompt,
 		Command:      command,
 		SystemPrompt: system,
 		SessionID:    sessionID,
@@ -864,6 +897,47 @@ func (r *Runner) prepare(ctx context.Context, bot core.Bot, t core.Turn) (claude
 		}
 	}
 	return run, delivered, nil
+}
+
+// prepareEventRun builds the claude invocation of event run t: a new Claude session with the
+// bot's system prompt outside any room, which only this run uses, and t's prompt alone.
+func (r *Runner) prepareEventRun(ctx context.Context, bot core.Bot, t core.Turn, flags runFlags, now time.Time) (claudeRun, error) {
+	event, err := r.svc.EventRunOf(ctx, t.ID)
+	if err != nil {
+		return claudeRun{}, err
+	}
+	flags.event = &event
+	pc, err := r.loadPromptContext(ctx, bot, core.Bot{}, now)
+	if err != nil {
+		return claudeRun{}, err
+	}
+	run := claudeRun{
+		Prompt:       timestampLine(now) + t.Prompt,
+		SystemPrompt: systemPrompt(pc),
+		SessionID:    uuid.NewString(),
+		BotName:      bot.Name,
+		DataDir:      r.svc.DataDir(),
+		Flags:        flags,
+		HelperModel:  r.cfg.HelperModel,
+	}
+	return run, r.svc.SetEventRunSession(ctx, t.ID, run.SessionID)
+}
+
+// endedEventRuns returns the bot's ended event runs that turn t tells its main session of; none
+// for a turn in another session.
+func (r *Runner) endedEventRuns(ctx context.Context, bot core.Bot, t core.Turn) ([]core.EventRunEnd, error) {
+	if turnKey(bot.ID, t) != (sessionKey{botID: bot.ID}) {
+		return nil, nil
+	}
+	return r.svc.EndedEventRuns(ctx, bot.ID)
+}
+
+func eventRunIDs(ends []core.EventRunEnd) []string {
+	ids := make([]string, 0, len(ends))
+	for _, e := range ends {
+		ids = append(ids, e.ID)
+	}
+	return ids
 }
 
 // contextUpdate returns the block of the turn message that brings the Claude session sessionID,
@@ -1253,7 +1327,12 @@ func (r *Runner) saveSession(ctx context.Context, key sessionKey, sessionID stri
 // none runs.
 func (r *Runner) runTurn(ctx context.Context, bot core.Bot, t core.Turn, run claudeRun) (outcome, error) {
 	key := turnKey(bot.ID, t)
-	return r.sendCommand(ctx, key, bot, t, r.withInstructionsUpdate(key, run.Prompt), run.Command, run.Flags, r.turnStart(ctx, bot, t, run, &idleOrigin{turn: t, run: run}))
+	// An event run's session ends with the run, so no idle compaction resumes it.
+	var origin *idleOrigin
+	if !t.Event {
+		origin = &idleOrigin{turn: t, run: run}
+	}
+	return r.sendCommand(ctx, key, bot, t, r.withInstructionsUpdate(key, run.Prompt), run.Command, run.Flags, r.turnStart(ctx, bot, t, run, origin))
 }
 
 // turnStart returns how a process for turn t starts: with run's arguments, a new MCP config file

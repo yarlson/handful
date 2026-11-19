@@ -63,7 +63,9 @@ var handfulSecrets = []string{"ui-key", "run/**", "oauth/**", "connectors.json",
 // setting out. Its rules keep Claude Code's file tools (Read, and Grep and Glob, which follow
 // Read's rules) out of handfulSecrets in dataDir; Bash, and the programs it runs, can still
 // read them. claudeMdExcludes keeps out the instruction files above dataDir (outsideInstructions).
-func turnSettings(dataDir string) (string, error) {
+// ask lists the tools that go through the approval tool on every call, even where an allow rule
+// of the bot's own settings or a read-only command would skip it.
+func turnSettings(dataDir string, ask []string) (string, error) {
 	abs, err := filepath.Abs(dataDir)
 	if err != nil {
 		return "", fmt.Errorf("find the absolute path of the data folder %s: %w", dataDir, err)
@@ -81,10 +83,14 @@ func turnSettings(dataDir string) (string, error) {
 		// "//" starts an absolute path in a rule.
 		deny = append(deny, "Read(/"+filepath.ToSlash(filepath.Join(dataDir, p))+")")
 	}
+	permissions := map[string][]string{"deny": deny}
+	if len(ask) > 0 {
+		permissions["ask"] = ask
+	}
 	raw, err := json.Marshal(map[string]any{
 		"autoMemoryEnabled": false,
 		"attribution":       map[string]string{"commit": "", "pr": ""},
-		"permissions":       map[string][]string{"deny": deny},
+		"permissions":       permissions,
 		"claudeMdExcludes":  excludes,
 	})
 	if err != nil {
@@ -143,12 +149,16 @@ func (r claudeRun) args() ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("encode agents: %w", err)
 	}
-	settings, err := turnSettings(r.DataDir)
+	readOnly, handful, ask := readOnlyTools, []string{"send_to_user", "send_to_agent", "read_room", "recall_memory", "update_memory", "update_routine", "update_skill", "find_artifacts", "read_artifact", "update_artifact", "update_profile", "update_board", "list_members", core.ToolCreateSetup}, []string(nil)
+	if r.Flags.event != nil {
+		readOnly, handful, ask = eventReadOnlyTools, eventHandfulTools, eventAskTools
+	}
+	settings, err := turnSettings(r.DataDir, ask)
 	if err != nil {
 		return nil, err
 	}
-	allowed := append([]string{}, readOnlyTools...)
-	for _, t := range []string{"send_to_user", "send_to_agent", "read_room", "recall_memory", "update_memory", "update_routine", "update_skill", "find_artifacts", "read_artifact", "update_artifact", "update_profile", "update_board", "list_members", core.ToolCreateSetup} {
+	allowed := append([]string{}, readOnly...)
+	for _, t := range handful {
 		allowed = append(allowed, handfulTool(t))
 	}
 
@@ -170,12 +180,42 @@ func (r claudeRun) args() ([]string, error) {
 		"--permission-prompt-tool", approveTool,
 	}
 	args = appendModelEffort(args, r.Flags.model, r.Flags.effort)
+	args = appendEventLimits(args, r.Flags.event)
 	if r.Resume {
 		args = append(args, "--resume", r.SessionID)
 	} else {
 		args = append(args, "--session-id", r.SessionID)
 	}
 	return args, nil
+}
+
+// The tools of an event run: text from outside Handful steers it, so a search query, which can
+// carry data out, needs the user's approval too, and the approval tool asks for each call of
+// eventAskTools.
+var (
+	eventReadOnlyTools = []string{"Task", "TaskStop", "Read", "Glob", "Grep", "Skill"}
+	eventHandfulTools  = []string{"send_to_user", "recall_memory", "find_artifacts", "read_artifact", "update_artifact"}
+	eventAskTools      = []string{"Bash", "Monitor", "Write", "Edit", "WebSearch"}
+)
+
+// appendEventLimits adds the turn and spending limits of event run e, the ones that are on.
+func appendEventLimits(args []string, e *core.EventRun) []string {
+	if e == nil {
+		return args
+	}
+	if e.Limits.MaxTurns > 0 {
+		args = append(args, "--max-turns", strconv.FormatInt(e.Limits.MaxTurns, 10))
+	}
+	if e.Limits.MaxBudgetUSD > 0 {
+		args = append(args, "--max-budget-usd", strconv.FormatFloat(e.Limits.MaxBudgetUSD, 'f', -1, 64))
+	}
+	return args
+}
+
+// endSessionMessage asks Claude Code to end the session: it stops the background tasks without
+// waking the model for them, and the process exits. id names the request.
+func endSessionMessage(id string) []byte {
+	return fmt.Appendf(nil, `{"type":"control_request","request_id":"end-%s","request":{"subtype":"end_session"}}`+"\n", id)
 }
 
 // userMessage encodes a prompt as a stream-json input line, with command, a skill command, as
@@ -213,7 +253,7 @@ func interruptMessage(id string, cancelQueued bool) []byte {
 // which goes to stdin. The isolation flags match a normal turn; no tools or
 // MCP servers are needed.
 func compactArgs(sessionID, model, effort, dataDir string) ([]string, error) {
-	settings, err := turnSettings(dataDir)
+	settings, err := turnSettings(dataDir, nil)
 	if err != nil {
 		return nil, err
 	}

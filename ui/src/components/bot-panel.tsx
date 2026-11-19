@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react"
 import { RadioGroup as RadioGroupPrimitive } from "radix-ui"
 import { Pencil, Play, Plus, Trash2, X } from "lucide-react"
-import { api, type Bot, type Member, type Memory, type Routine, type RoutineText } from "@/lib/api"
+import { api, type Bot, type Member, type Memory, type Routine, type RoutineLimits, type RoutineText } from "@/lib/api"
 import { ARTIFACT_KINDS, artifactAuthor } from "@/lib/artifacts"
 import { latestOnly } from "@/lib/latest"
 import { Badge } from "@/components/ui/badge"
@@ -14,6 +14,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -48,7 +49,14 @@ import { FALLBACK_ALIASES, ModelChip, ModelEffortFields, useDefaults } from "@/c
 import { ignoredNote, inheritedFromGlobal, overrides, sourceLine } from "@/lib/model"
 import { forgetHistory, withStorage } from "@/lib/history"
 import { dateTime } from "@/lib/dates"
-import { fieldOfError, scheduleInWords, type RoutineField } from "@/lib/routines"
+import {
+  fieldOfError,
+  limitsDraft,
+  limitsOf,
+  scheduleInWords,
+  type LimitsDraft,
+  type RoutineField,
+} from "@/lib/routines"
 import { useNow } from "@/components/now"
 import { copyLabel, useCopy } from "@/components/copy"
 
@@ -197,6 +205,66 @@ function MemoryTab({ bot, version }: { bot: Bot; version: number }) {
   )
 }
 
+// RunNowForm runs a routine now, with optional text for the run. An error, such as an hourly
+// limit with the time when the routine accepts runs again, shows in the form.
+export function RunNowForm({ onRun, onCancel }: { onRun: (text: string) => Promise<unknown>; onCancel: () => void }) {
+  const [text, setText] = useState("")
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const id = useId()
+  const run = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      await onRun(text)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <form
+      className="flex flex-col gap-3"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void run()
+      }}
+    >
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={`${id}-text`}>Text for this run</Label>
+        <Textarea
+          id={`${id}-text`}
+          rows={5}
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value)
+            setError(null)
+          }}
+          aria-describedby={`${id}-help`}
+        />
+        <p id={`${id}-help`} className="text-muted-foreground text-xs">
+          Optional. With text, the routine runs in a new session with fewer tools, and the text reaches it as untrusted
+          data in a routine-fire-payload block. Without text, it runs as on its schedule.
+        </p>
+      </div>
+      {error && (
+        <p role="alert" className="text-destructive text-xs">
+          {error}
+        </p>
+      )}
+      <DialogFooter>
+        <Button type="button" variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={busy}>
+          <Play /> Run
+        </Button>
+      </DialogFooter>
+    </form>
+  )
+}
+
 // RoutineItem is one routine: its name, prompt, schedule and next run, with its actions.
 export function RoutineItem({
   routine: r,
@@ -209,11 +277,12 @@ export function RoutineItem({
   routine: Routine
   when: (ms: number | null) => string
   onEnabled: (enabled: boolean) => void
-  onRun: () => void
+  onRun: (text: string) => Promise<unknown>
   onEdit: () => void
   onDelete: () => void
 }) {
   const words = scheduleInWords(r.schedule)
+  const [running, setRunning] = useState(false)
   return (
     <div className="rounded-md border p-2 text-sm">
       <div className="flex items-center gap-2">
@@ -230,9 +299,28 @@ export function RoutineItem({
         <span className="text-muted-foreground min-w-0">{r.enabled ? `next ${when(r.nextRunAt)}` : "Paused"}</span>
       </div>
       <div className="mt-1 flex items-center justify-end gap-1">
-        <Button size="xs" variant="ghost" aria-label={`Run now: ${r.name}`} onClick={onRun}>
-          <Play /> Run now
-        </Button>
+        <Dialog open={running} onOpenChange={setRunning}>
+          <DialogTrigger asChild>
+            <Button size="xs" variant="ghost" aria-label={`Run now: ${r.name}`}>
+              <Play /> Run now
+            </Button>
+          </DialogTrigger>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Run {r.name} now</DialogTitle>
+              <DialogDescription className="sr-only">
+                Run the routine now, with optional text for this run.
+              </DialogDescription>
+            </DialogHeader>
+            <RunNowForm
+              onRun={async (text) => {
+                await onRun(text)
+                setRunning(false)
+              }}
+              onCancel={() => setRunning(false)}
+            />
+          </DialogContent>
+        </Dialog>
         <Button size="xs" variant="ghost" aria-label={`Edit: ${r.name}`} onClick={onEdit}>
           <Pencil /> Edit
         </Button>
@@ -246,19 +334,106 @@ export function RoutineItem({
   )
 }
 
+// LimitsFields edits the limits of a routine's event runs.
+export function LimitsFields({
+  draft,
+  error,
+  onChange,
+}: {
+  draft: LimitsDraft
+  error: string | null
+  onChange: (change: Partial<LimitsDraft>) => void
+}) {
+  const id = useId()
+  return (
+    <fieldset className="flex flex-col gap-2" aria-describedby={`${id}-help${error ? ` ${id}-error` : ""}`}>
+      <legend className="text-sm font-medium">Limits</legend>
+      <p id={`${id}-help`} className="text-muted-foreground text-xs">
+        For runs that start with text, such as Run now with text. Scheduled runs have no limits.
+      </p>
+      <div className="flex items-center gap-2 text-sm">
+        <Switch aria-label="Turn limit" checked={draft.turnsOn} onCheckedChange={(on) => onChange({ turnsOn: on })} />
+        <Label htmlFor={`${id}-turns`} className="font-normal">
+          Stop a run after
+        </Label>
+        <Input
+          id={`${id}-turns`}
+          className="h-7 w-20"
+          inputMode="numeric"
+          disabled={!draft.turnsOn}
+          value={draft.turnsOn ? draft.turns : ""}
+          placeholder="off"
+          onChange={(e) => onChange({ turns: e.target.value })}
+        />
+        <span>agent turns</span>
+      </div>
+      <div className="flex flex-col gap-1">
+        <div className="flex items-center gap-2 text-sm">
+          <Switch
+            id={`${id}-budget-on`}
+            checked={draft.budgetOn}
+            onCheckedChange={(on) => onChange({ budgetOn: on })}
+          />
+          <Label htmlFor={`${id}-budget-on`} className="font-normal">
+            Spending limit per run
+          </Label>
+          {draft.budgetOn && (
+            <>
+              <span aria-hidden>$</span>
+              <Input
+                aria-label="Spending limit in US dollars"
+                className="h-7 w-24"
+                inputMode="decimal"
+                value={draft.budget}
+                onChange={(e) => onChange({ budget: e.target.value })}
+                aria-describedby={`${id}-budget-help`}
+              />
+            </>
+          )}
+        </div>
+        {draft.budgetOn && (
+          <p id={`${id}-budget-help`} className="text-muted-foreground text-xs">
+            Estimate at list price. On a Claude subscription this is not what you pay, and one step can go past it.
+          </p>
+        )}
+      </div>
+      <div className="flex items-center gap-2 text-sm">
+        <Switch
+          id={`${id}-grants`}
+          checked={draft.allowGrants}
+          onCheckedChange={(on) => onChange({ allowGrants: on })}
+        />
+        <Label htmlFor={`${id}-grants`} className="font-normal">
+          Let event runs use the tools I always allow for this bot
+        </Label>
+      </div>
+      {error && (
+        <p id={`${id}-error`} className="text-destructive text-xs">
+          {error}
+        </p>
+      )}
+    </fieldset>
+  )
+}
+
 const noRoutine: RoutineText = { name: "", prompt: "", schedule: "" }
 
 // RoutineForm creates or edits a routine. A server error shows next to the field it is about.
+// With limits, it edits them too; a new routine starts with the server's default limits.
 export function RoutineForm({
   routine = noRoutine,
+  limits,
   onSave,
   onCancel,
 }: {
   routine?: RoutineText
-  onSave: (routine: RoutineText) => Promise<unknown>
+  limits?: RoutineLimits
+  onSave: (routine: RoutineText, limits?: RoutineLimits) => Promise<unknown>
   onCancel: () => void
 }) {
   const [text, setText] = useState(routine)
+  const [limitsText, setLimitsText] = useState(limits && limitsDraft(limits))
+  const [limitsError, setLimitsError] = useState<string | null>(null)
   const [error, setError] = useState<{ field: RoutineField | null; message: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const id = useId()
@@ -267,9 +442,17 @@ export function RoutineForm({
     setError(null)
   }
   const save = async () => {
+    const parsed = limitsText && limitsOf(limitsText)
+    if (parsed && "error" in parsed) {
+      setLimitsError(parsed.error)
+      return
+    }
     setBusy(true)
     try {
-      await onSave({ name: text.name.trim(), prompt: text.prompt.trim(), schedule: text.schedule.trim() })
+      await onSave(
+        { name: text.name.trim(), prompt: text.prompt.trim(), schedule: text.schedule.trim() },
+        parsed?.limits,
+      )
     } catch (e) {
       const message = (e as Error).message
       setError({ field: fieldOfError(message), message })
@@ -334,6 +517,17 @@ export function RoutineForm({
         </p>
         {fieldError("schedule")}
       </div>
+      {limitsText && (
+        <LimitsFields
+          draft={limitsText}
+          error={limitsError}
+          onChange={(change) => {
+            setLimitsText({ ...limitsText, ...change })
+            setLimitsError(null)
+            setError(null)
+          }}
+        />
+      )}
       {error && error.field === null && <p className="text-destructive text-xs">{error.message}</p>}
       <div className="flex justify-end gap-2">
         <Button type="button" size="sm" variant="outline" onClick={onCancel}>
@@ -392,7 +586,8 @@ function RoutinesTab({ bot, version }: { bot: Bot; version: number }) {
           <RoutineForm
             key={r.id}
             routine={r}
-            onSave={(text) => saved(() => api.updateRoutine(r.id, text))}
+            limits={r.limits}
+            onSave={(text, limits) => saved(() => api.updateRoutine(r.id, { ...text, limits }))}
             onCancel={() => setEditing(null)}
           />
         ) : (
@@ -401,7 +596,10 @@ function RoutinesTab({ bot, version }: { bot: Bot; version: number }) {
             routine={r}
             when={when}
             onEnabled={(v) => void act(() => api.updateRoutine(r.id, { enabled: v }))}
-            onRun={() => void act(() => api.runRoutine(r.id))}
+            onRun={async (text) => {
+              await api.runRoutine(r.id, text)
+              reload()
+            }}
             onEdit={() => setEditing(r.id)}
             onDelete={() => void act(() => api.deleteRoutine(r.id))}
           />

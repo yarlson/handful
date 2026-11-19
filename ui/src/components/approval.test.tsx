@@ -208,3 +208,11 @@ test("another tool's input is a list of names and values; a multi-line value is 
   // An Edit without the strings it needs shows its fields, too.
   assert.match(card("pending", {}, "Edit", { file_path: "/x" }), /<dt[^>]*>file_path<\/dt><dd[^>]*>\/x<\/dd>/)
 })
+
+test("an event run's approval names the routine and what started the run", () => {
+  const html = card("pending", { run: 'Routine "Digest", started by the user, with Run now' }, "Bash", {
+    command: "ls",
+  })
+  assert.include(html, "Routine &quot;Digest&quot;, started by the user, with Run now</p>")
+  assert.notInclude(card("pending", {}, "Bash", { command: "ls" }), "Routine &quot;")
+})

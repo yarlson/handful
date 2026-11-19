@@ -1,5 +1,5 @@
 import { assert, test } from "vitest"
-import { fieldOfError, scheduleInWords } from "./routines"
+import { fieldOfError, limitsDraft, limitsOf, scheduleInWords, type LimitsDraft } from "./routines"
 
 const words: [string, string | null][] = [
   ["17 9 * * 1-5", "Weekdays at 09:17"],
@@ -110,3 +110,65 @@ test("a server error names the field it is about", () => {
   assert.equal(fieldOfError("routine prompt must be 1 to 4000 characters"), "prompt")
   assert.isNull(fieldOfError("a bot can have at most 20 routines"))
 })
+
+test("the Limits section starts from the routine's limits, and an off limit keeps a value to turn on", () => {
+  assert.deepEqual(limitsDraft({ maxTurns: 100, maxBudgetUsd: 0, allowGrants: false }), {
+    turnsOn: true,
+    turns: "100",
+    budgetOn: false,
+    budget: "",
+    allowGrants: false,
+  })
+  assert.deepEqual(limitsDraft({ maxTurns: 0, maxBudgetUsd: 2.5, allowGrants: true }), {
+    turnsOn: false,
+    turns: "100",
+    budgetOn: true,
+    budget: "2.5",
+    allowGrants: true,
+  })
+})
+
+const draft: LimitsDraft = { turnsOn: true, turns: "100", budgetOn: false, budget: "", allowGrants: false }
+const turnsError = "The turn limit must be a whole number from 1 to 500, or off."
+const budgetError = "The spending limit must be more than $0 and at most $1000, or off."
+
+const limitCases: [string, Partial<LimitsDraft>, ReturnType<typeof limitsOf>][] = [
+  ["the defaults", {}, { limits: { maxTurns: 100, maxBudgetUsd: 0, allowGrants: false } }],
+  ["1 turn", { turns: " 1 " }, { limits: { maxTurns: 1, maxBudgetUsd: 0, allowGrants: false } }],
+  ["500 turns", { turns: "500" }, { limits: { maxTurns: 500, maxBudgetUsd: 0, allowGrants: false } }],
+  ["0 turns", { turns: "0" }, { error: turnsError }],
+  ["501 turns", { turns: "501" }, { error: turnsError }],
+  ["2.5 turns", { turns: "2.5" }, { error: turnsError }],
+  ["no turns typed", { turns: "" }, { error: turnsError }],
+  [
+    "the turn limit off",
+    { turnsOn: false, turns: "abc" },
+    { limits: { maxTurns: 0, maxBudgetUsd: 0, allowGrants: false } },
+  ],
+  [
+    "a $2.5 limit",
+    { budgetOn: true, budget: "2.5" },
+    { limits: { maxTurns: 100, maxBudgetUsd: 2.5, allowGrants: false } },
+  ],
+  [
+    "a $1000 limit",
+    { budgetOn: true, budget: "1000" },
+    { limits: { maxTurns: 100, maxBudgetUsd: 1000, allowGrants: false } },
+  ],
+  ["a $0 limit", { budgetOn: true, budget: "0" }, { error: budgetError }],
+  ["a $1000.01 limit", { budgetOn: true, budget: "1000.01" }, { error: budgetError }],
+  ["a negative limit", { budgetOn: true, budget: "-1" }, { error: budgetError }],
+  ["no limit typed", { budgetOn: true, budget: " " }, { error: budgetError }],
+  [
+    "the spending limit off",
+    { budgetOn: false, budget: "x" },
+    { limits: { maxTurns: 100, maxBudgetUsd: 0, allowGrants: false } },
+  ],
+  ["the opt-in on", { allowGrants: true }, { limits: { maxTurns: 100, maxBudgetUsd: 0, allowGrants: true } }],
+]
+
+for (const [name, change, want] of limitCases) {
+  test(`limits with ${name}`, () => {
+    assert.deepEqual(limitsOf({ ...draft, ...change }), want, JSON.stringify(change))
+  })
+}

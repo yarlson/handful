@@ -1,6 +1,9 @@
-// Routines: a schedule in words, and which form field a server error is about. The server
+// Routines: a schedule in words, which form field a server error is about, and the limits of
+// event runs as the form edits them. The server
 // parses schedules (core/routines.go): a 5-field cron expression or a descriptor such as
 // @daily or "@every 2h". This file only words the common forms.
+
+import type { RoutineLimits } from "@/lib/api"
 
 const DAYS = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"]
 const DAY_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
@@ -121,6 +124,39 @@ export function scheduleInWords(schedule: string): string | null {
   const date = number(dom, 1, 31)
   if (dow === "*" && date !== null) return `On the ${ordinal(date)} of each month at ${at}`
   return null
+}
+
+// LimitsDraft is the Limits section of the routine form as the user types it.
+export type LimitsDraft = { turnsOn: boolean; turns: string; budgetOn: boolean; budget: string; allowGrants: boolean }
+
+const DEFAULT_TURNS = 100
+const MAX_TURNS = 500
+const MAX_BUDGET = 1000
+
+// limitsDraft fills the Limits section from a routine's limits. A limit that is off keeps a
+// value to show when the user turns it on.
+export function limitsDraft(l: RoutineLimits): LimitsDraft {
+  return {
+    turnsOn: l.maxTurns > 0,
+    turns: String(l.maxTurns > 0 ? l.maxTurns : DEFAULT_TURNS),
+    budgetOn: l.maxBudgetUsd > 0,
+    budget: l.maxBudgetUsd > 0 ? String(l.maxBudgetUsd) : "",
+    allowGrants: l.allowGrants,
+  }
+}
+
+// limitsOf reads the Limits section, or returns the error to show; the server checks the same
+// bounds (core/eventruns.go).
+export function limitsOf(d: LimitsDraft): { limits: RoutineLimits } | { error: string } {
+  const turns = d.turnsOn ? Number(d.turns.trim()) : 0
+  if (d.turnsOn && !(/^\d+$/.test(d.turns.trim()) && turns >= 1 && turns <= MAX_TURNS)) {
+    return { error: `The turn limit must be a whole number from 1 to ${MAX_TURNS}, or off.` }
+  }
+  const budget = d.budgetOn ? Number(d.budget.trim()) : 0
+  if (d.budgetOn && !(/^\d+(\.\d+)?$/.test(d.budget.trim()) && budget > 0 && budget <= MAX_BUDGET)) {
+    return { error: `The spending limit must be more than $0 and at most $${MAX_BUDGET}, or off.` }
+  }
+  return { limits: { maxTurns: turns, maxBudgetUsd: budget, allowGrants: d.allowGrants } }
 }
 
 export type RoutineField = "name" | "prompt" | "schedule"

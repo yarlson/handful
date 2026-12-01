@@ -240,6 +240,22 @@ func TestAnEventRunTakesTheRoutinesLimitsWhenItStarts(t *testing.T) {
 	}
 }
 
+func TestAnEventRunRecordsItsClaudeSession(t *testing.T) {
+	f := newEventFixture(t)
+	ctx := context.Background()
+	id, err := f.svc.RunRoutineForUser(ctx, f.routine.ID, "event")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.SetEventRunSession(ctx, id, "session-1"); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := f.svc.sqlDB.QueryRowContext(ctx, `SELECT session_id FROM routine_runs WHERE turn_id = ?`, id).Scan(&got); err != nil || got != "session-1" {
+		t.Fatalf("session of the run = %q, %v; want session-1", got, err)
+	}
+}
+
 func TestPausingEditingOrDeletingARoutineCancelsItsQueuedEventRuns(t *testing.T) {
 	ctx := context.Background()
 	paused, prompt := false, "Sum up the closed issues."

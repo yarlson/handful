@@ -206,3 +206,52 @@ func TestAnEventRunsToolsAreOnlyTheReadingAndReportingOnes(t *testing.T) {
 		t.Fatalf("approve = %q; want deny", text)
 	}
 }
+
+// stdinRecorder is a session's stdin that keeps what was written and whether it was closed.
+type stdinRecorder struct {
+	strings.Builder
+	closed bool
+}
+
+func (w *stdinRecorder) Close() error {
+	w.closed = true
+	return nil
+}
+
+func TestASessionClosesOnlyWhenNoCommandIsPendingAndAnEventRunsAlsoEnds(t *testing.T) {
+	t.Parallel()
+	for _, run := range []string{"", "turn-1"} {
+		in := &stdinRecorder{}
+		s := &session{key: sessionKey{botID: "bot", run: run}, stdin: in, open: true, pending: map[string]*command{"turn-1": {}}}
+		r := &Runner{}
+		r.closeIfIdle(s)
+		if !s.open || in.closed {
+			t.Fatalf("run %q: with a command pending, open=%v closed=%v; want the session open", run, s.open, in.closed)
+		}
+		delete(s.pending, "turn-1")
+		r.closeIfIdle(s)
+		if s.open || !in.closed {
+			t.Fatalf("run %q: with no command pending, open=%v closed=%v; want stdin closed", run, s.open, in.closed)
+		}
+		if ended := strings.Contains(in.String(), `"subtype":"end_session"`); ended != (run != "") {
+			t.Fatalf("run %q: stdin = %q; want end_session only for an event run", run, in.String())
+		}
+	}
+}
+
+func TestATurnThatALimitStoppedHasNotFailed(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		out  outcome
+		want bool
+	}{
+		{outcome{}, false},
+		{outcome{resultError: true}, true},
+		{outcome{resultError: true, stop: core.StopTurns}, false},
+		{outcome{resultError: true, stop: core.StopBudget}, false},
+	} {
+		if got := tc.out.failed(); got != tc.want {
+			t.Errorf("failed() of %+v = %v; want %v", tc.out, got, tc.want)
+		}
+	}
+}

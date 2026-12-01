@@ -270,12 +270,13 @@ func (s *Service) MarkEventRunsReported(ctx context.Context, ids []string) error
 // eventRunStatus words how an event run ended, from its turn's status and the limit that
 // stopped it.
 func eventRunStatus(status, stop string, maxTurns int64) string {
-	switch {
-	case stop == StopTurns:
+	switch stop {
+	case StopTurns:
 		return fmt.Sprintf("stopped at the limit (%d agent turns)", maxTurns)
-	case stop == StopBudget:
+	case StopBudget:
 		return "stopped at the spending limit"
-	case status == "interrupted":
+	}
+	if status == "interrupted" {
 		return "cancelled"
 	}
 	return status

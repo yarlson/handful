@@ -13,7 +13,7 @@ import (
 )
 
 // eventRunHarness is a started harness in event-run mode with bot Tester and its routine Digest,
-// whose event runs stop after 7 agent turns or $2.5.
+// whose event runs stop after 7 agent turns or $2.25.
 func eventRunHarness(t *testing.T) (*harness, core.Bot, core.Routine) {
 	t.Helper()
 	h := newHarness(t, "event-run")
@@ -23,7 +23,7 @@ func eventRunHarness(t *testing.T) (*harness, core.Bot, core.Routine) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	limits := core.RoutineLimits{MaxTurns: 7, MaxBudgetUSD: 2.5}
+	limits := core.RoutineLimits{MaxTurns: 7, MaxBudgetUSD: 2.25}
 	if r, err = h.svc.UpdateRoutine(ctx, r.ID, core.RoutinePatch{Limits: &limits}, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestAnEventRunRunsInANewSessionWithItsLimitsAndToolsAndEndsIt(t *testing.T)
 	if session == "" || session == main.ClaudeSessionID || !strings.Contains(call, "--session-id "+session) || strings.Contains(call, "--resume") {
 		t.Fatalf("event run call = %q; want a new session %q, not the main one %q", call, session, main.ClaudeSessionID)
 	}
-	for _, want := range []string{"--max-turns 7", "--max-budget-usd 2.5", "<routine-fire-payload>\nIssue #12 was opened.\n</routine-fire-payload>"} {
+	for _, want := range []string{"--max-turns 7", "--max-budget-usd 2.25", "<routine-fire-payload>\nIssue #12 was opened.\n</routine-fire-payload>"} {
 		if !strings.Contains(call, want) {
 			t.Errorf("event run call lacks %q:\n%s", want, call)
 		}
@@ -104,6 +104,19 @@ func TestAnEventRunRunsInANewSessionWithItsLimitsAndToolsAndEndsIt(t *testing.T)
 	end := `{"type":"control_request","request_id":"end-` + id + `","request":{"subtype":"end_session"}}`
 	if log := h.stdinLog(t); !strings.Contains(log, end) {
 		t.Fatalf("stdin = %q; want the end_session request %s while its background task runs", log, end)
+	}
+
+	if _, err := h.svc.UpdateRoutine(ctx, r.ID, core.RoutinePatch{Limits: &core.RoutineLimits{}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	off, err := h.svc.RunRoutineForUser(ctx, r.ID, "Issue #13 was opened.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.waitTurnStatus(t, off, bot.ID, "done")
+	h.waitEventSessionGone(t, off)
+	if calls := h.argsLog(t); len(calls) != 3 || strings.Contains(calls[2], "--max-turns") || strings.Contains(calls[2], "--max-budget-usd") {
+		t.Fatalf("claude calls = %q; want a third, for the event run with both limits off, without --max-turns or --max-budget-usd", calls)
 	}
 }
 

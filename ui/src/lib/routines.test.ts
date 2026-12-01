@@ -112,9 +112,9 @@ test("a server error names the field it is about", () => {
 })
 
 test("the Limits section starts from the routine's limits, and an off limit keeps a value to turn on", () => {
-  assert.deepEqual(limitsDraft({ maxTurns: 100, maxBudgetUsd: 0, allowGrants: false }), {
+  assert.deepEqual(limitsDraft({ maxTurns: 20, maxBudgetUsd: 0, allowGrants: false }), {
     turnsOn: true,
-    turns: "100",
+    turns: "20",
     budgetOn: false,
     budget: "",
     allowGrants: false,
@@ -147,7 +147,7 @@ const limitCases: [string, Partial<LimitsDraft>, ReturnType<typeof limitsOf>][] 
   ],
   [
     "a $2.5 limit",
-    { budgetOn: true, budget: "2.5" },
+    { budgetOn: true, budget: " 2.5 " },
     { limits: { maxTurns: 100, maxBudgetUsd: 2.5, allowGrants: false } },
   ],
   [
@@ -155,7 +155,8 @@ const limitCases: [string, Partial<LimitsDraft>, ReturnType<typeof limitsOf>][] 
     { budgetOn: true, budget: "1000" },
     { limits: { maxTurns: 100, maxBudgetUsd: 1000, allowGrants: false } },
   ],
-  ["a $0 limit", { budgetOn: true, budget: "0" }, { error: budgetError }],
+  ["a text limit", { budgetOn: true, budget: "2 dollars" }, { error: budgetError }],
+  ["a $0 limit",{ budgetOn: true, budget: "0" }, { error: budgetError }],
   ["a $1000.01 limit", { budgetOn: true, budget: "1000.01" }, { error: budgetError }],
   ["a negative limit", { budgetOn: true, budget: "-1" }, { error: budgetError }],
   ["no limit typed", { budgetOn: true, budget: " " }, { error: budgetError }],

@@ -148,12 +148,12 @@ export function limitsDraft(l: RoutineLimits): LimitsDraft {
 // limitsOf reads the Limits section, or returns the error to show; the server checks the same
 // bounds (core/eventruns.go).
 export function limitsOf(d: LimitsDraft): { limits: RoutineLimits } | { error: string } {
-  const turns = d.turnsOn ? Number(d.turns.trim()) : 0
-  if (d.turnsOn && !(/^\d+$/.test(d.turns.trim()) && turns >= 1 && turns <= MAX_TURNS)) {
+  const turns = d.turnsOn ? Number(d.turns) : 0
+  if (d.turnsOn && !(Number.isInteger(turns) && turns >= 1 && turns <= MAX_TURNS)) {
     return { error: `The turn limit must be a whole number from 1 to ${MAX_TURNS}, or off.` }
   }
-  const budget = d.budgetOn ? Number(d.budget.trim()) : 0
-  if (d.budgetOn && !(/^\d+(\.\d+)?$/.test(d.budget.trim()) && budget > 0 && budget <= MAX_BUDGET)) {
+  const budget = d.budgetOn ? Number(d.budget) : 0
+  if (d.budgetOn && !(budget > 0 && budget <= MAX_BUDGET)) {
     return { error: `The spending limit must be more than $0 and at most $${MAX_BUDGET}, or off.` }
   }
   return { limits: { maxTurns: turns, maxBudgetUsd: budget, allowGrants: d.allowGrants } }

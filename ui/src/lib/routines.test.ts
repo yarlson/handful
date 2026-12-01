@@ -156,7 +156,7 @@ const limitCases: [string, Partial<LimitsDraft>, ReturnType<typeof limitsOf>][] 
     { limits: { maxTurns: 100, maxBudgetUsd: 1000, allowGrants: false } },
   ],
   ["a text limit", { budgetOn: true, budget: "2 dollars" }, { error: budgetError }],
-  ["a $0 limit",{ budgetOn: true, budget: "0" }, { error: budgetError }],
+  ["a $0 limit", { budgetOn: true, budget: "0" }, { error: budgetError }],
   ["a $1000.01 limit", { budgetOn: true, budget: "1000.01" }, { error: budgetError }],
   ["a negative limit", { budgetOn: true, budget: "-1" }, { error: budgetError }],
   ["no limit typed", { budgetOn: true, budget: " " }, { error: budgetError }],

@@ -124,7 +124,7 @@ func TestAnEventRunStoppedAtItsTurnLimitIsDoneAndTheMainSessionHearsOnce(t *test
 
 	// The main session's process got both messages on stdin.
 	var notes []string
-	for _, line := range strings.Split(strings.TrimSpace(h.stdinLog(t)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(h.stdinLog(t)), "\n") {
 		var msg struct {
 			Type    string `json:"type"`
 			Message struct {

@@ -32,6 +32,8 @@ type promptContext struct {
 	Groups           []core.Bot // for Builder: the user's rooms and teams
 	// Defaults are the global model and effort, which a member line shows when nothing else sets them.
 	Defaults core.Defaults
+	// EventRun marks the prompt of an event run, which has no update_routine.
+	EventRun bool
 }
 
 // formatFact renders a fact with who wrote it. authors maps bot ids to the
@@ -172,6 +174,9 @@ func routinesSection(pc promptContext) string {
 	b.WriteString(`## Routines
 A routine is a saved prompt that runs on a schedule even while the user is away. When a request is recurring, time-based or "tell me when X", create a routine with update_routine instead of doing it once; when you are unsure it is wanted, offer it in one sentence. Write the routine prompt as an intent for your future self, not a frozen tool recipe.
 `)
+	if !pc.EventRun {
+		b.WriteString("For \"tell me when something happens on GitHub\" (a pull request, an issue or a release), add a GitHub trigger to the routine with update_routine add_github_trigger instead of a schedule that polls; a schedule is optional.\n")
+	}
 	fmt.Fprintf(&b, "Schedules are 5-field cron in the user's time zone (%s), or @hourly, @daily, @weekly, \"@every 2h\"; runs must be at least 5 minutes apart. Do not use :00 or :30 unless the user asked for that exact time.\n", loc)
 	b.WriteString("Your routines:\n")
 	if len(pc.Routines) == 0 {
@@ -184,14 +189,20 @@ A routine is a saved prompt that runs on a schedule even while the user is away.
 			if r.NextRunAt != nil {
 				state += ", next " + time.UnixMilli(*r.NextRunAt).In(loc).Format("Mon Jan 2 15:04")
 			}
-			if r.Schedule == "" {
+			if r.RunsOnlyOnRunNow() {
 				state += ", runs only on Run now"
 			}
 		}
 		if last := lastRun(r, loc); last != "" {
 			state += ", " + last
 		}
+		if r.TriggerURL {
+			state += ", trigger URL on"
+		}
 		fmt.Fprintf(&b, "- id %s: %q, schedule %q (%s)\n", r.ID, r.Name, r.Schedule, state)
+		for _, t := range r.GitHubTriggers {
+			fmt.Fprintf(&b, "  - GitHub trigger %s: %s%s\n", t.ID, t.Summary(), t.Details())
+		}
 	}
 	return b.String()
 }

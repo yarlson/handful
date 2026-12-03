@@ -267,8 +267,17 @@ FROM github_triggers t JOIN github_repos r ON r.repo = t.repo
 WHERE t.routine_id = sqlc.arg(routine_id)
 ORDER BY t.created_at, t.rowid;
 
+-- name: ListGitHubTriggersOfBot :many
+-- ListGitHubTriggers for every routine of bot bot_id.
+SELECT t.id, t.routine_id, t.repo, t.category, t.action, t.filters, t.skip_mine, t.skip_bots, t.missed_at, t.created_at,
+  r.limited_until, r.checked_at, r.error,
+  (SELECT COUNT(*) FROM github_events e WHERE e.trigger_id = t.id AND e.outcome = 'filtered' AND e.created_at >= sqlc.arg(day_start)) AS filtered
+FROM github_triggers t JOIN github_repos r ON r.repo = t.repo JOIN routines ro ON ro.id = t.routine_id
+WHERE ro.bot_id = sqlc.arg(bot_id)
+ORDER BY t.created_at, t.rowid;
+
 -- name: DeleteGitHubTrigger :execrows
-DELETE FROM github_triggers WHERE id = ?;
+DELETE FROM github_triggers WHERE id = ? AND routine_id = ?;
 
 -- name: ListPolledGitHubTriggers :many
 -- The triggers of the routines that are not paused, by repository, with their repository's
@@ -282,6 +291,10 @@ ORDER BY t.repo, t.created_at, t.rowid;
 -- name: SetGitHubRepo :exec
 UPDATE github_repos SET etag = ?, next_poll_at = ?, limited_until = ?, checked_at = ?, error = ? WHERE repo = ?;
 
+-- name: FailGitHubRepo :exec
+-- A read of repo failed: it waits until next_poll_at, and error, when set, is its state.
+UPDATE github_repos SET next_poll_at = ?, limited_until = ?, error = ? WHERE repo = ?;
+
 -- name: ForgetUnwatchedGitHubRepos :exec
 DELETE FROM github_repos WHERE repo NOT IN (SELECT repo FROM github_triggers);
 
@@ -292,9 +305,10 @@ UPDATE github_triggers SET mark = sqlc.arg(mark), missed_at = COALESCE(sqlc.narg
 WHERE id = sqlc.arg(id);
 
 -- name: RestartPausedGitHubTriggers :exec
--- The triggers of routine routine_id start from since, if the routine is paused: it resumes.
-UPDATE github_triggers SET since = sqlc.arg(since)
-WHERE routine_id = sqlc.arg(routine_id) AND (SELECT enabled FROM routines WHERE id = sqlc.arg(routine_id)) = 0;
+-- The triggers of routine routine_id on repo start from since and mark, if the routine is
+-- paused: it resumes. A null mark keeps each trigger's mark.
+UPDATE github_triggers SET since = sqlc.arg(since), mark = COALESCE(sqlc.narg(mark), mark)
+WHERE routine_id = sqlc.arg(routine_id) AND repo = sqlc.arg(repo) AND (SELECT enabled FROM routines WHERE id = sqlc.arg(routine_id)) = 0;
 
 -- name: GitHubEventHandled :one
 -- Whether trigger trigger_id handled event event_id, or another trigger of routine routine_id

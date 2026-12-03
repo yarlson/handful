@@ -70,10 +70,10 @@ func TestGitHubTriggersCanBeAddedListedAndDeleted(t *testing.T) {
 		}
 	}
 
-	if rec := do(h, "DELETE", "/api/github-triggers/"+added.ID, "", jsonHeader); rec.Code != http.StatusNoContent {
+	if rec := do(h, "DELETE", path+"/"+added.ID, "", jsonHeader); rec.Code != http.StatusNoContent {
 		t.Errorf("delete = %d %s, want 204", rec.Code, rec.Body)
 	}
-	if rec := do(h, "DELETE", "/api/github-triggers/"+added.ID, "", jsonHeader); rec.Code != http.StatusNotFound {
+	if rec := do(h, "DELETE", path+"/"+added.ID, "", jsonHeader); rec.Code != http.StatusNotFound {
 		t.Errorf("delete again = %d %s, want 404", rec.Code, rec.Body)
 	}
 	if rec := do(h, "GET", path, "", nil); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {

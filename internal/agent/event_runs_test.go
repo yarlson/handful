@@ -93,6 +93,10 @@ func TestAnEventRunRunsInANewSessionWithItsLimitsAndToolsAndEndsIt(t *testing.T)
 	if strings.Contains(calls[0], "--max-turns") || strings.Contains(calls[0], "--max-budget-usd") || strings.Contains(calls[0], `"ask"`) {
 		t.Errorf("main chat call has an event run's limits:\n%s", calls[0])
 	}
+	if !strings.Contains(calls[0], githubTriggerLine) || strings.Contains(call, githubTriggerLine) {
+		t.Errorf("the GitHub trigger line is in the main chat's prompt %v and in the event run's %v; want only the main chat's, since an event run has no update_routine",
+			strings.Contains(calls[0], githubTriggerLine), strings.Contains(call, githubTriggerLine))
+	}
 	allowed := regexp.MustCompile(`--allowedTools (\S+)`).FindStringSubmatch(call)
 	wantAllowed := "Task,TaskStop,Read,Glob,Grep,Skill,mcp__handful__send_to_user,mcp__handful__recall_memory,mcp__handful__find_artifacts,mcp__handful__read_artifact,mcp__handful__update_artifact"
 	if allowed == nil || allowed[1] != wantAllowed {

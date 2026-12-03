@@ -956,6 +956,7 @@ func (r *Runner) prepareEventRun(ctx context.Context, bot core.Bot, t core.Turn,
 	if err != nil {
 		return claudeRun{}, err
 	}
+	pc.EventRun = true
 	run := claudeRun{
 		Prompt:       timestampLine(now) + t.Prompt,
 		SystemPrompt: systemPrompt(pc),

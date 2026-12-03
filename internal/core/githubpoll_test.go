@@ -67,7 +67,7 @@ func (g *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"login": g.login})
 	case strings.EqualFold(path, "/repos/owner/repo"):
 		writeJSON(w, map[string]any{"full_name": "Owner/Repo"})
-	case path == "/repos/owner/twin":
+	case strings.EqualFold(path, "/repos/owner/twin"):
 		writeJSON(w, map[string]any{"full_name": "Owner/Twin"})
 	case path == "/repos/owner/nameless":
 		writeJSON(w, map[string]any{})
@@ -194,7 +194,7 @@ func newGitHubFixture(t *testing.T) *githubFixture {
 
 func (f *githubFixture) trigger(t *testing.T, routineID string, spec GitHubTriggerSpec) GitHubTrigger {
 	t.Helper()
-	tr, err := f.svc.AddGitHubTrigger(context.Background(), routineID, spec)
+	tr, err := f.svc.AddGitHubTrigger(context.Background(), routineID, spec, "")
 	if err != nil {
 		t.Fatalf("add trigger %+v: %v", spec, err)
 	}
@@ -613,33 +613,33 @@ func TestSavingATriggerFailsWithTheReasonGitHubCannotBeRead(t *testing.T) {
 	}
 	for _, c := range cases {
 		f.tokenErr = c.tokenErr
-		_, err := f.svc.AddGitHubTrigger(context.Background(), f.routine.ID, GitHubTriggerSpec{Repo: c.repo, Category: github.KindIssue})
+		_, err := f.svc.AddGitHubTrigger(context.Background(), f.routine.ID, GitHubTriggerSpec{Repo: c.repo, Category: github.KindIssue}, "")
 		if !errors.Is(err, c.is) || !strings.HasSuffix(err.Error(), ": "+c.want) {
 			t.Errorf("%s: err = %v, want %v with %q", c.name, err, c.is, c.want)
 		}
 	}
 	f.tokenErr = nil
 	f.gh.with(func() { f.gh.limitUntil = f.at.Add(5 * time.Minute) })
-	_, err := f.svc.AddGitHubTrigger(context.Background(), f.routine.ID, prOpened)
+	_, err := f.svc.AddGitHubTrigger(context.Background(), f.routine.ID, prOpened, "")
 	if want := "GitHub's rate limit is reached until 10:20. Save the trigger after that."; !errors.Is(err, ErrTooMany) || err.Error() != want {
 		t.Errorf("rate limit: err = %v, want %q", err, want)
 	}
 	f.gh.with(func() { f.gh.limitUntil, f.gh.eventsStatus = time.Time{}, http.StatusBadGateway })
-	_, err = f.svc.AddGitHubTrigger(context.Background(), f.routine.ID, prOpened)
+	_, err = f.svc.AddGitHubTrigger(context.Background(), f.routine.ID, prOpened, "")
 	if want := "check repository owner/repo on GitHub: GET /repos/Owner/Repo/events?per_page=100&page=1 from GitHub: status 502"; err == nil || err.Error() != want {
 		t.Errorf("events not read: err = %v, want %q", err, want)
 	}
 	f.gh.with(func() { f.gh.eventsStatus, f.gh.date = 0, func() time.Time { return time.Time{} } })
-	_, err = f.svc.AddGitHubTrigger(context.Background(), f.routine.ID, prOpened)
+	_, err = f.svc.AddGitHubTrigger(context.Background(), f.routine.ID, prOpened, "")
 	if want := "check repository owner/repo on GitHub: GitHub sent no events and no Date header"; err == nil || err.Error() != want {
 		t.Errorf("no events and no time: err = %v, want %q", err, want)
 	}
-	_, err = f.svc.AddGitHubTrigger(context.Background(), f.routine.ID, GitHubTriggerSpec{Repo: "owner/nameless", Category: github.KindIssue})
+	_, err = f.svc.AddGitHubTrigger(context.Background(), f.routine.ID, GitHubTriggerSpec{Repo: "owner/nameless", Category: github.KindIssue}, "")
 	if want := `check repository owner/nameless on GitHub: GitHub named it ""`; err == nil || err.Error() != want {
 		t.Errorf("a repository without a name: err = %v, want %q", err, want)
 	}
 	f.svc.github = nil
-	if _, err := f.svc.AddGitHubTrigger(context.Background(), f.routine.ID, prOpened); !errors.Is(err, ErrConflict) {
+	if _, err := f.svc.AddGitHubTrigger(context.Background(), f.routine.ID, prOpened, ""); !errors.Is(err, ErrConflict) {
 		t.Errorf("no client: err = %v, want %v", err, ErrConflict)
 	}
 	if triggers, err := f.svc.ListGitHubTriggers(context.Background(), f.routine.ID); err != nil || len(triggers) != 0 {
@@ -777,8 +777,8 @@ func TestAResumedRoutineGetsNoNoteForTheEventsOfItsPause(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.poll(t)
-	if got := len(f.gh.reads()); got != 1+github.MaxPages {
-		t.Errorf("event reads = %d, want %d", got, 1+github.MaxPages)
+	if got := len(f.gh.reads()); got != 3 {
+		t.Errorf("event reads = %d, want 3: one poll before the pause, the resume, and one page after it", got)
 	}
 	if got := f.only(t, f.routine.ID).Note; got != "" {
 		t.Errorf("note = %q, want none: the events GitHub no longer lists came during the pause", got)
@@ -879,7 +879,7 @@ func TestDeletingTheLastTriggerOfARepositoryStopsItsPolls(t *testing.T) {
 	other := f.routineNamed(t, "Other")
 	mine := f.trigger(t, f.routine.ID, prOpened)
 	f.trigger(t, other.ID, prOpened)
-	if err := f.svc.DeleteGitHubTrigger(ctx, mine.ID); err != nil {
+	if err := f.svc.DeleteGitHubTrigger(ctx, f.routine.ID, mine.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	f.poll(t)
@@ -898,7 +898,7 @@ func TestDeletingTheLastTriggerOfARepositoryStopsItsPolls(t *testing.T) {
 	if err := f.svc.sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM github_repos`).Scan(&repos); err != nil || repos != 0 {
 		t.Errorf("watched repositories = %d, %v; want 0", repos, err)
 	}
-	if err := f.svc.DeleteGitHubTrigger(ctx, mine.ID); !errors.Is(err, ErrNotFound) {
+	if err := f.svc.DeleteGitHubTrigger(ctx, f.routine.ID, mine.ID, ""); !errors.Is(err, ErrNotFound) {
 		t.Errorf("delete a deleted trigger: err = %v, want %v", err, ErrNotFound)
 	}
 }
@@ -1025,15 +1025,15 @@ func TestATriggerSpecIsChecked(t *testing.T) {
 		{GitHubTriggerSpec{Repo: "owner/repo", Category: github.KindIssue, Filters: []GitHubFilter{{Field: "is_draft", Op: "equals", Value: "true"}}}, `a issue trigger has no filter field "is_draft"`},
 	}
 	for _, c := range cases {
-		_, err := f.svc.AddGitHubTrigger(context.Background(), f.routine.ID, c.spec)
+		_, err := f.svc.AddGitHubTrigger(context.Background(), f.routine.ID, c.spec, "")
 		if !errors.Is(err, ErrInvalid) || !strings.HasSuffix(err.Error(), ": "+c.want) {
 			t.Errorf("%+v: err = %v, want %q", c.spec, err, c.want)
 		}
 	}
-	if _, err := f.svc.AddGitHubTrigger(context.Background(), f.routine.ID, GitHubTriggerSpec{Repo: "owner/repo", Category: github.KindIssue, Filters: many[:maxGitHubFilters]}); err != nil {
+	if _, err := f.svc.AddGitHubTrigger(context.Background(), f.routine.ID, GitHubTriggerSpec{Repo: "owner/repo", Category: github.KindIssue, Filters: many[:maxGitHubFilters]}, ""); err != nil {
 		t.Errorf("10 filters: err = %v, want the trigger saved", err)
 	}
-	if _, err := f.svc.AddGitHubTrigger(context.Background(), "nope", prOpened); !errors.Is(err, ErrNotFound) {
+	if _, err := f.svc.AddGitHubTrigger(context.Background(), "nope", prOpened, ""); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown routine: err = %v, want %v", err, ErrNotFound)
 	}
 	if _, err := f.svc.ListGitHubTriggers(context.Background(), "nope"); !errors.Is(err, ErrNotFound) {
@@ -1051,7 +1051,7 @@ func TestATriggerIsSavedWithItsDefaultsAndRepositorySpelling(t *testing.T) {
 	for range maxGitHubTriggers - 1 {
 		f.trigger(t, f.routine.ID, prOpened)
 	}
-	if _, err := f.svc.AddGitHubTrigger(context.Background(), f.routine.ID, prOpened); !errors.Is(err, ErrInvalid) || !strings.HasSuffix(err.Error(), "a routine can have at most 10 GitHub triggers") {
+	if _, err := f.svc.AddGitHubTrigger(context.Background(), f.routine.ID, prOpened, ""); !errors.Is(err, ErrInvalid) || !strings.HasSuffix(err.Error(), "a routine can have at most 10 GitHub triggers") {
 		t.Errorf("trigger 11: err = %v, want the limit of 10", err)
 	}
 }

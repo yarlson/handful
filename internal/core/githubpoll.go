@@ -92,7 +92,7 @@ func (s *Service) PollGitHub(ctx context.Context) error {
 	session, err := s.github.Open(ctx)
 	if err != nil {
 		for _, watches := range repos {
-			if err := s.saveGitHubFailure(ctx, watches[0], err); err != nil {
+			if err := s.saveGitHubFailure(ctx, watches[0].Repo, err); err != nil {
 				return err
 			}
 		}
@@ -128,19 +128,19 @@ func dueGitHubRepos(rows []db.ListPolledGitHubTriggersRow, now int64) ([][]githu
 	return repos, nil
 }
 
-// saveGitHubFailure records that reading the repository of w failed with err: a rate limit
-// holds the polls until it ends; any other failure is the repository's state until a poll a
-// minute later succeeds.
-func (s *Service) saveGitHubFailure(ctx context.Context, w githubWatch, err error) error {
+// saveGitHubFailure records that reading repository repo failed with err: a rate limit holds
+// the polls until it ends; any other failure is the repository's state until a poll a minute
+// later succeeds.
+func (s *Service) saveGitHubFailure(ctx context.Context, repo string, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	params := db.SetGitHubRepoParams{Etag: w.Etag, NextPollAt: s.now().Add(githubRetry).UnixMilli(), CheckedAt: w.CheckedAt, Error: s.githubReason(err, w.Repo), Repo: w.Repo}
+	params := db.FailGitHubRepoParams{NextPollAt: s.now().Add(githubRetry).UnixMilli(), Error: s.githubReason(err, repo), Repo: repo}
 	if limit, ok := errors.AsType[*github.RateLimitError](err); ok {
 		params.NextPollAt, params.LimitedUntil, params.Error = limit.Until.UnixMilli(), limit.Until.UnixMilli(), ""
 	}
-	if err := s.q.SetGitHubRepo(ctx, params); err != nil {
-		return fmt.Errorf("save the state of repository %s: %w", w.Repo, err)
+	if err := s.q.FailGitHubRepo(ctx, params); err != nil {
+		return fmt.Errorf("save the state of repository %s: %w", repo, err)
 	}
 	return nil
 }
@@ -170,7 +170,7 @@ func (p *githubPoll) poll(ctx context.Context, watches []githubWatch) error {
 		err = p.handleAll(ctx, watches, events.List, full)
 	}
 	if failure := (githubFailure{}); errors.As(err, &failure) {
-		return p.s.saveGitHubFailure(ctx, repo, failure.error)
+		return p.s.saveGitHubFailure(ctx, repo.Repo, failure.error)
 	}
 	if err != nil {
 		return err

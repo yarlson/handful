@@ -23,11 +23,8 @@ import (
 const (
 	maxGitHubTriggers = 10
 	maxGitHubFilters  = 10
-	// githubFeedAge is how old the oldest event in a repository's events can be.
-	githubFeedAge = 30 * 24 * time.Hour
-	// githubEventsKept is how long a handled event is remembered: past githubFeedAge, GitHub
-	// no longer returns it.
-	githubEventsKept = githubFeedAge + 24*time.Hour
+	// githubFeedDays is how many days old the oldest event in a repository's events can be.
+	githubFeedDays = 30
 	// githubRetry is the wait after a poll that failed for a reason other than a rate limit.
 	githubRetry = time.Minute
 )
@@ -162,15 +159,16 @@ func (s *Service) githubRepo(ctx context.Context, repo string) (string, error) {
 	if err == nil {
 		spelled, err = session.Repo(ctx, repo)
 	}
-	var limit *github.RateLimitError
-	switch {
-	case errors.Is(err, github.ErrNoCLI), errors.Is(err, github.ErrSignedOut), errors.Is(err, github.ErrNoAccess):
+	if errors.Is(err, github.ErrNoCLI) || errors.Is(err, github.ErrSignedOut) || errors.Is(err, github.ErrNoAccess) {
 		return "", invalid("%s", s.githubReason(err, repo))
-	case errors.As(err, &limit):
+	}
+	if limit, ok := errors.AsType[*github.RateLimitError](err); ok {
 		return "", tooMany(fmt.Sprintf("GitHub's rate limit is reached until %s. Save the trigger after that.", limit.Until.In(s.Location()).Format("15:04")))
-	case err != nil:
+	}
+	if err != nil {
 		return "", fmt.Errorf("check repository %s on GitHub: %w", repo, err)
-	case !githubRepoName.MatchString(spelled):
+	}
+	if !githubRepoName.MatchString(spelled) {
 		return "", fmt.Errorf("check repository %s on GitHub: GitHub named it %q", repo, spelled)
 	}
 	return spelled, nil
@@ -220,12 +218,13 @@ func (s *Service) ListGitHubTriggers(ctx context.Context, routineID string) ([]G
 
 // githubState words the state of a repository's polls.
 func (s *Service) githubState(failure string, limitedUntil int64, checkedAt sql.NullInt64) string {
-	switch {
-	case failure != "":
+	if failure != "" {
 		return failure
-	case limitedUntil > s.nowMs():
+	}
+	if limitedUntil > s.nowMs() {
 		return "Waiting for GitHub: rate limit until " + time.UnixMilli(limitedUntil).In(s.Location()).Format("15:04")
-	case checkedAt.Valid:
+	}
+	if checkedAt.Valid {
 		return "Checked " + time.UnixMilli(checkedAt.Int64).In(s.Location()).Format("15:04")
 	}
 	return "Not checked yet"

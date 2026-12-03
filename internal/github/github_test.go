@@ -135,6 +135,7 @@ func TestRefusalsNameTheirReason(t *testing.T) {
 		until   time.Time
 	}{
 		{"retry after", http.StatusForbidden, map[string]string{"Retry-After": "120"}, nil, clock.Add(2 * time.Minute)},
+		{"retry now", http.StatusForbidden, map[string]string{"Retry-After": "0"}, nil, clock},
 		{"limit reset", http.StatusForbidden, map[string]string{"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1796288400"}, nil, time.Unix(1796288400, 0)},
 		{"limit without reset", http.StatusForbidden, map[string]string{"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "later"}, nil, clock.Add(DefaultPollInterval)},
 		{"too many", http.StatusTooManyRequests, nil, nil, clock.Add(DefaultPollInterval)},

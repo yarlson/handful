@@ -66,7 +66,8 @@ func (s *Service) PollGitHub(ctx context.Context) error {
 		return nil
 	}
 	now := s.now()
-	if err := s.q.PruneGitHubEvents(ctx, now.Add(-githubEventsKept).UnixMilli()); err != nil {
+	// A handled event is kept one day longer than GitHub lists it.
+	if err := s.q.PruneGitHubEvents(ctx, now.AddDate(0, 0, -githubFeedDays-1).UnixMilli()); err != nil {
 		return fmt.Errorf("forget the old GitHub events: %w", err)
 	}
 	if err := s.q.ForgetUnwatchedGitHubRepos(ctx); err != nil {
@@ -328,8 +329,8 @@ func (p *githubPoll) finish(ctx context.Context, w githubWatch, events []github.
 	if len(events) > 0 {
 		params.AfterID = max(w.AfterID, events[0].ID)
 	}
-	gap := p.now.Sub(time.UnixMilli(max(w.CheckedAt.Int64, w.Since)))
-	missed := !w.reached(events) && (full || gap > githubFeedAge)
+	lastRead := time.UnixMilli(max(w.CheckedAt.Int64, w.Since))
+	missed := !w.reached(events) && (full || lastRead.Before(p.now.AddDate(0, 0, -githubFeedDays)))
 	if missed {
 		params.MissedAt = sql.NullInt64{Int64: p.now.UnixMilli(), Valid: true}
 	}

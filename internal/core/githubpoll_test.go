@@ -14,11 +14,12 @@ import (
 	"testing"
 	"time"
 
+	"handful/internal/db"
 	"handful/internal/github"
 )
 
 // fakeGitHub serves the parts of GitHub's REST API that the poller reads, for repository
-// Owner/Repo and the token "tok".
+// Owner/Repo and the token "tok". Repository Owner/Twin has the same events.
 type fakeGitHub struct {
 	mu sync.Mutex
 	// events are the repository's events, newest first, as GitHub sends them.
@@ -64,9 +65,11 @@ func (g *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"login": g.login})
 	case strings.EqualFold(path, "/repos/owner/repo"):
 		writeJSON(w, map[string]any{"full_name": "Owner/Repo"})
+	case path == "/repos/owner/twin":
+		writeJSON(w, map[string]any{"full_name": "Owner/Twin"})
 	case path == "/repos/owner/nameless":
 		writeJSON(w, map[string]any{})
-	case path == "/repos/Owner/Repo/events":
+	case path == "/repos/Owner/Repo/events" || path == "/repos/Owner/Twin/events":
 		g.serveEvents(w, r)
 	case strings.HasPrefix(path, pulls):
 		n, err := strconv.ParseInt(strings.TrimPrefix(path, pulls), 10, 64)
@@ -638,7 +641,10 @@ func TestAGapLongerThanGitHubKeepsGivesANoteAndAChatLine(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			f := newGitHubFixture(t)
-			f.trigger(t, f.routine.ID, GitHubTriggerSpec{Repo: "owner/repo", Category: github.KindIssue, Action: "opened"})
+			spec := GitHubTriggerSpec{Repo: "owner/repo", Category: github.KindIssue, Action: "opened"}
+			f.trigger(t, f.routine.ID, spec)
+			other := f.routineNamed(t, "Other")
+			f.trigger(t, other.ID, spec)
 			f.poll(t)
 			f.wait(c.gap)
 			for range c.events {
@@ -654,8 +660,10 @@ func TestAGapLongerThanGitHubKeepsGivesANoteAndAChatLine(t *testing.T) {
 			if c.missed {
 				note = "Some events may be missed: more than GitHub keeps came while Handful was off."
 			}
-			if got := f.only(t, f.routine.ID).Note; got != note {
-				t.Errorf("note = %q, want %q", got, note)
+			for _, r := range []Routine{f.routine, other} {
+				if got := f.only(t, r.ID).Note; got != note {
+					t.Errorf("note of %s = %q, want %q", r.Name, got, note)
+				}
 			}
 			line := `Routine "Digest" · GitHub: some events may be missed while Handful was off`
 			if got := chatHolds(t, f.svc, f.bot.ID, line); got != c.missed {
@@ -881,6 +889,9 @@ func TestATriggerSpecIsChecked(t *testing.T) {
 			t.Errorf("%+v: err = %v, want %q", c.spec, err, c.want)
 		}
 	}
+	if _, err := f.svc.AddGitHubTrigger(context.Background(), f.routine.ID, GitHubTriggerSpec{Repo: "owner/repo", Category: github.KindIssue, Filters: many[:maxGitHubFilters]}); err != nil {
+		t.Errorf("10 filters: err = %v, want the trigger saved", err)
+	}
 	if _, err := f.svc.AddGitHubTrigger(context.Background(), "nope", prOpened); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown routine: err = %v, want %v", err, ErrNotFound)
 	}
@@ -912,5 +923,74 @@ func TestPollingWithoutAClientOrTriggersReadsNothing(t *testing.T) {
 	f.poll(t)
 	if got := len(f.gh.reads()); got != 0 {
 		t.Errorf("event reads = %d, want 0", got)
+	}
+}
+
+func TestEveryWatchedRepositoryIsReadInOnePoll(t *testing.T) {
+	f := newGitHubFixture(t)
+	f.trigger(t, f.routine.ID, prOpened)
+	other := f.routineNamed(t, "Other")
+	f.trigger(t, other.ID, GitHubTriggerSpec{Repo: "owner/twin", Category: github.KindPullRequest, Action: "opened"})
+	f.tokenErr = github.ErrNoCLI
+	f.poll(t)
+	for _, r := range []Routine{f.routine, other} {
+		if got := f.only(t, r.ID).State; got != "GitHub CLI not found" {
+			t.Errorf("state of %s = %q, want %q", r.Name, got, "GitHub CLI not found")
+		}
+	}
+	f.tokenErr = nil
+	f.wait(time.Minute)
+	f.poll(t)
+	want := "Checked " + f.at.Format("15:04")
+	for _, r := range []Routine{f.routine, other} {
+		if got := f.only(t, r.ID).State; got != want {
+			t.Errorf("state of %s = %q, want %q", r.Name, got, want)
+		}
+	}
+	if got := len(f.gh.reads()); got != 2 {
+		t.Errorf("event reads = %d, want one per repository, 2", got)
+	}
+}
+
+func TestReadingReachesTheLastReadEventOrTheStart(t *testing.T) {
+	since := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	w := githubWatch{ListPolledGitHubTriggersRow: db.ListPolledGitHubTriggersRow{AfterID: 1000, Since: since.UnixMilli()}}
+	cases := []struct {
+		name  string
+		event github.Event
+		want  bool
+	}{
+		{"the last read event", github.Event{ID: 1000, CreatedAt: since.Add(time.Hour)}, true},
+		{"a newer event", github.Event{ID: 1001, CreatedAt: since.Add(time.Hour)}, false},
+		{"an event from before the start", github.Event{ID: 1001, CreatedAt: since.Add(-time.Millisecond)}, true},
+		{"an event from the start", github.Event{ID: 1001, CreatedAt: since}, false},
+	}
+	for _, c := range cases {
+		if got := w.reached([]github.Event{c.event}); got != c.want {
+			t.Errorf("%s: reached = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestAHandledEventIsForgottenADayAfterGitHubStopsListingIt(t *testing.T) {
+	f := newGitHubFixture(t)
+	f.trigger(t, f.routine.ID, GitHubTriggerSpec{Repo: "owner/repo", Category: github.KindIssue})
+	f.poll(t)
+	f.wait(time.Minute)
+	f.gh.add("IssuesEvent", "opened", "ann", 7, f.at)
+	f.poll(t)
+	if got := len(f.outcomes(t)); got != 1 {
+		t.Fatalf("handled events = %d, want 1", got)
+	}
+	f.gh.with(func() { f.gh.events = nil })
+	f.wait(31*24*time.Hour - time.Minute)
+	f.poll(t)
+	if got := len(f.outcomes(t)); got != 1 {
+		t.Errorf("handled events 31 days later = %d, want 1", got)
+	}
+	f.wait(time.Minute + time.Millisecond)
+	f.poll(t)
+	if got := len(f.outcomes(t)); got != 0 {
+		t.Errorf("handled events past 31 days = %d, want 0", got)
 	}
 }

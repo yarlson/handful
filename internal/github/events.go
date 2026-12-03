@@ -116,14 +116,17 @@ func (r rawEvent) event() (Event, bool) {
 	}
 	p := r.Payload
 	e := Event{ID: id, Kind: kindOfType[r.Type], Action: p.Action, Actor: r.Actor.Login, CreatedAt: r.CreatedAt, Number: p.Number}
-	switch {
-	case e.Kind == KindIssue && p.Issue != nil:
+	if e.Kind == KindIssue && p.Issue != nil {
 		it := p.Issue.item()
 		e.Item, e.Number = &it, it.Number
-	case e.Kind == KindRelease && p.Release != nil:
+		return e, true
+	}
+	if e.Kind == KindRelease && p.Release != nil {
 		rel := p.Release
 		e.Release = &Release{Tag: rel.TagName, Name: rel.Name, Body: rel.Body, URL: rel.HTMLURL, Author: rel.Author.Login}
-	case e.Kind != KindPullRequest:
+		return e, true
+	}
+	if e.Kind != KindPullRequest {
 		// An issue or release event without its issue or release is not handled.
 		e.Kind = ""
 	}

@@ -70,22 +70,26 @@ func (f GitHubFilter) compile(category string) (githubFilter, error) {
 		return githubFilter{}, invalid("a filter value must be at most %d characters", maxGitHubFilterValue)
 	}
 	out := githubFilter{GitHubFilter: f}
-	switch {
-	case f.Field == "is_draft" || f.Field == "is_merged":
+	if f.Field == "is_draft" || f.Field == "is_merged" {
 		if f.Op != opEquals || (f.Value != "true" && f.Value != "false") {
 			return githubFilter{}, invalid("filter %s takes only equals, with true or false", f.Field)
 		}
-	case f.Op == opIsOneOf || f.Op == opIsNotOneOf:
+		return out, nil
+	}
+	if f.Op == opIsOneOf || f.Op == opIsNotOneOf {
 		if out.list = filterList(f.Value); len(out.list) == 0 {
 			return githubFilter{}, invalid("filter %s %s needs at least one value", f.Field, f.Op)
 		}
-	case f.Op == opMatchesRegex:
-		re, err := regexp.Compile(`(?s)\A(?:` + f.Value + `)\z`)
-		if err != nil {
-			return githubFilter{}, invalid("filter %s: regex %q: %v", f.Field, f.Value, err)
-		}
-		out.re = re
+		return out, nil
 	}
+	if f.Op != opMatchesRegex {
+		return out, nil
+	}
+	re, err := regexp.Compile(`(?s)\A(?:` + f.Value + `)\z`)
+	if err != nil {
+		return githubFilter{}, invalid("filter %s: regex %q: %v", f.Field, f.Value, err)
+	}
+	out.re = re
 	return out, nil
 }
 

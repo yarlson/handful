@@ -25,11 +25,9 @@ const (
 	MaxPages = 3
 
 	// DefaultPollInterval is the wait between polls when GitHub names none.
-	DefaultPollInterval = 60 * time.Second
+	DefaultPollInterval = time.Minute
 
-	requestTimeout = 30 * time.Second
-	tokenTimeout   = 10 * time.Second
-	maxBody        = 32 << 20
+	maxBody = 32 << 20
 )
 
 var (
@@ -59,7 +57,7 @@ func CLIToken(program string) func(context.Context) (string, error) {
 		if err != nil {
 			return "", ErrNoCLI
 		}
-		ctx, cancel := context.WithTimeout(ctx, tokenTimeout)
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		out, err := exec.CommandContext(ctx, path, "auth", "token").Output()
 		var exit *exec.ExitError
@@ -81,13 +79,12 @@ func CLIToken(program string) func(context.Context) (string, error) {
 type Client struct {
 	base  string
 	token func(context.Context) (string, error)
-	http  *http.Client
 	now   func() time.Time
 }
 
 // New returns a client of the API at base, which reads its token with token.
 func New(base string, token func(context.Context) (string, error), now func() time.Time) *Client {
-	return &Client{base: strings.TrimSuffix(base, "/"), token: token, http: &http.Client{Timeout: requestTimeout}, now: now}
+	return &Client{base: strings.TrimSuffix(base, "/"), token: token, now: now}
 }
 
 // Session is a client with a token, read once for a series of requests. It is not kept
@@ -172,6 +169,8 @@ func (s *Session) Events(ctx context.Context, repo, etag string, page int) (Even
 // getJSON reads path into out, and returns the answer's header. With etag, an answer that
 // the resource did not change leaves out as it is, and notModified is true.
 func (s *Session) getJSON(ctx context.Context, path, etag string, out any) (header http.Header, notModified bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.c.base+path, nil)
 	if err != nil {
 		return nil, false, fmt.Errorf("make a GitHub request for %s: %w", path, err)
@@ -182,7 +181,7 @@ func (s *Session) getJSON(ctx context.Context, path, etag string, out any) (head
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}
-	resp, err := s.c.http.Do(req)
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return nil, false, fmt.Errorf("GET %s from GitHub: %w", path, err)
 	}

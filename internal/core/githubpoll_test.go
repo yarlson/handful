@@ -648,21 +648,25 @@ func TestSavingATriggerFailsWithTheReasonGitHubCannotBeRead(t *testing.T) {
 }
 
 func TestAGapLongerThanGitHubKeepsGivesANoteAndAChatLine(t *testing.T) {
+	// created is when the events were created, after the save.
 	cases := []struct {
-		name   string
-		events int
-		gap    time.Duration
-		reads  int
-		missed bool
+		name    string
+		events  int
+		gap     time.Duration
+		created time.Duration
+		reads   int
+		missed  bool
 	}{
-		{"more events than three pages", 350, time.Hour, 1 + github.MaxPages, true},
-		{"two pages", 150, time.Hour, 1 + 2, false},
-		{"older than GitHub keeps", 1, 31 * 24 * time.Hour, 1 + 1, true},
-		{"just within what GitHub keeps", 1, 30 * 24 * time.Hour, 1 + 1, false},
+		{"more events than three pages", 350, time.Hour, time.Hour, 1 + github.MaxPages, true},
+		{"more events than three pages, created at the save", 350, time.Hour, 0, 1 + github.MaxPages, true},
+		{"two pages", 150, time.Hour, time.Hour, 1 + 2, false},
+		{"older than GitHub keeps", 1, 31 * 24 * time.Hour, 31 * 24 * time.Hour, 1 + 1, true},
+		{"just within what GitHub keeps", 1, 30 * 24 * time.Hour, 30 * 24 * time.Hour, 1 + 1, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			f := newGitHubFixture(t)
+			saved := f.at
 			spec := GitHubTriggerSpec{Repo: "owner/repo", Category: github.KindIssue, Action: "opened"}
 			f.trigger(t, f.routine.ID, spec)
 			other := f.routineNamed(t, "Other")
@@ -670,7 +674,7 @@ func TestAGapLongerThanGitHubKeepsGivesANoteAndAChatLine(t *testing.T) {
 			f.poll(t)
 			f.wait(c.gap)
 			for range c.events {
-				f.gh.add("PushEvent", "", "bob", 0, f.at)
+				f.gh.add("PushEvent", "", "bob", 0, saved.Add(c.created))
 			}
 			f.restart(t)
 			f.poll(t)

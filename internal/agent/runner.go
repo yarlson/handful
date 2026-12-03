@@ -484,9 +484,10 @@ func (r *Runner) dispatch(ctx context.Context) {
 }
 
 // startTurns starts the turns that may start now, in order, until MaxParallel runs are active.
-// An event run does not start while its bot is in held: an earlier turn of the bot waits. A turn
-// that may not start puts its bot in held. It returns how many it started, and true when it
-// stopped at MaxParallel.
+// An event run does not start while its bot is in held: an earlier turn of the bot waits for its
+// busy bot or room. A turn that waits for those puts its bot in held; a turn held for another
+// reason, such as its team's spent daily budget, does not, because event runs do not wait on it.
+// It returns how many it started, and true when it stopped at MaxParallel.
 func (r *Runner) startTurns(ctx context.Context, turns []core.Turn, held map[string]bool) (int, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -499,7 +500,9 @@ func (r *Runner) startTurns(ctx context.Context, turns []core.Turn, held map[str
 			continue
 		}
 		if !r.mayStartLocked(ctx, t) {
-			held[t.BotID] = true
+			if r.waitsForBotOrRoomLocked(t) {
+				held[t.BotID] = true
+			}
 			continue
 		}
 		ok, err := r.svc.StartTurn(ctx, t.ID)
@@ -552,16 +555,7 @@ func (r *Runner) mayStartLocked(ctx context.Context, t core.Turn) bool {
 	if r.deleting[t.BotID] || r.deleting[t.RoomID] {
 		return false
 	}
-	// A bot runs one turn at a time. A member busy elsewhere does not hold
-	// up the room: the next idle member in queue order goes first, and the
-	// busy member answers when it is free.
-	if r.botBusyLocked(t.BotID) {
-		return false
-	}
-	// A room runs one conversation turn at a time, so each member sees the
-	// replies before its own. A lead's board turn doesn't wait for it, so a
-	// retro keeps its place ahead of the next goal's planning.
-	if t.RoomID != "" && !stepTurn(t) && !leadsTurn(t) && r.chatBusyLocked(t.RoomID) {
+	if r.waitsForBotOrRoomLocked(t) {
 		return false
 	}
 	if !r.teamAllows(ctx, t) {
@@ -582,6 +576,20 @@ func (r *Runner) mayStartLocked(ctx context.Context, t core.Turn) bool {
 		r.log.Error("check the goal of a turn", "turn", t.ID, "goal", t.GoalID, "err", err)
 	}
 	return ok
+}
+
+// waitsForBotOrRoomLocked reports whether turn t waits for its bot or its room. r.mu is held.
+func (r *Runner) waitsForBotOrRoomLocked(t core.Turn) bool {
+	// A bot runs one turn at a time. A member busy elsewhere does not hold
+	// up the room: the next idle member in queue order goes first, and the
+	// busy member answers when it is free.
+	if r.botBusyLocked(t.BotID) {
+		return true
+	}
+	// A room runs one conversation turn at a time, so each member sees the
+	// replies before its own. A lead's board turn doesn't wait for it, so a
+	// retro keeps its place ahead of the next goal's planning.
+	return t.RoomID != "" && !stepTurn(t) && !leadsTurn(t) && r.chatBusyLocked(t.RoomID)
 }
 
 // teamAllows reports whether turn t may start under its team's daily

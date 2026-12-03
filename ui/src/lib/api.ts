@@ -160,6 +160,8 @@ export type Routine = {
   lastRunBy: string
   createdAt: number
   limits: RoutineLimits
+  // triggerUrl is whether the routine has a trigger URL; its token never comes back from the server.
+  triggerUrl: boolean
 }
 
 // RoutineLimits bound each event run of a routine; 0 turns a limit off.
@@ -539,6 +541,10 @@ export const api = {
   runRoutine: (id: string, text = "") =>
     request<{ turnId: string }>("POST", `/api/routines/${id}/run`, text.trim() ? { text } : {}),
   deleteRoutine: (id: string) => request<void>("DELETE", `/api/routines/${id}`),
+  // newRoutineToken gives a routine a trigger URL with a new token; this answer is the only one
+  // that holds the token.
+  newRoutineToken: (id: string) => request<{ token: string }>("POST", `/api/routines/${id}/token`, {}),
+  deleteRoutineToken: (id: string) => request<void>("DELETE", `/api/routines/${id}/token`),
   routineRuns: (id: string) => request<RoutineRun[]>("GET", `/api/routines/${id}/runs`),
   // run returns an event run with its entries after the seq after, at most RUN_PAGE of them.
   run: (id: string, after = 0) => request<RunTranscript>("GET", `/api/runs/${id}${after ? `?after=${after}` : ""}`),

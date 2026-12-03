@@ -76,6 +76,15 @@ func routineLimits(ctx context.Context, q *db.Queries, id string) (RoutineLimits
 	return toLimits(row), nil
 }
 
+// ErrTooLarge is input over a size limit. It is ErrInvalid too.
+var ErrTooLarge = errors.New("too large")
+
+// tooLarge is an ErrTooLarge whose text says the limit.
+type tooLarge string
+
+func (e tooLarge) Error() string        { return ErrInvalid.Error() + ": " + string(e) }
+func (e tooLarge) Is(target error) bool { return target == ErrTooLarge || target == ErrInvalid }
+
 // EventTrigger is what starts an event run. StartedBy goes into the run's header after
 // "started by", for example "the user, with Run now"; LastRunBy is what the routine's "Last
 // run by" shows. Both are Handful's own words, never text from the event.
@@ -86,12 +95,12 @@ type EventTrigger struct {
 
 // StartEventRun queues an event run of routine id with text, records it as the routine's
 // last run and puts the run's line in the bot's chat. It refuses a paused routine
-// (ErrConflict), text over MaxEventText characters (ErrInvalid) and a run past an hourly limit
+// (ErrConflict), text over MaxEventText characters (ErrTooLarge) and a run past an hourly limit
 // (ErrTooMany, with the time when the routine accepts runs again). It returns the run's id,
 // which is its turn's id.
 func (s *Service) StartEventRun(ctx context.Context, id string, trigger EventTrigger, text string) (string, error) {
 	if utf8.RuneCountInString(text) > MaxEventText {
-		return "", invalid("the text for this run must be at most %d characters", MaxEventText)
+		return "", tooLarge(fmt.Sprintf("the text for this run must be at most %d characters", MaxEventText))
 	}
 	now := s.now()
 	var turnID string

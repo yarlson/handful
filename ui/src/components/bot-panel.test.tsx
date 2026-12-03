@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server"
-import { assert, test } from "vitest"
+import { assert, test, vi } from "vitest"
 import type { Bot, Routine, RoutineRun } from "@/lib/api"
 import { failed, saved } from "@/lib/save"
 import {
@@ -12,6 +12,7 @@ import {
   RunNowForm,
   SaveNote,
   SettingsTab,
+  TriggerUrlPanel,
 } from "./bot-panel.tsx"
 import { limitsDraft } from "@/lib/routines"
 
@@ -201,6 +202,7 @@ const routine: Routine = {
   lastRunBy: "",
   createdAt: 1,
   limits: { maxTurns: 100, maxBudgetUsd: 0, allowGrants: false },
+  triggerUrl: false,
 }
 
 const item = (r: Routine) =>
@@ -213,6 +215,8 @@ const item = (r: Routine) =>
       onRun={async () => {}}
       onEdit={() => {}}
       onDelete={() => {}}
+      onNewToken={async () => "TOKEN"}
+      onDeleteToken={async () => {}}
       onRead={() => {}}
     />,
   )
@@ -253,6 +257,62 @@ test("a routine with no schedule says it runs only on Run now, and Paused when p
   assert.notInclude(html, "next ")
   assert.notInclude(html, "Paused")
   assert.include(item({ ...routine, schedule: "", nextRunAt: null, enabled: false }), "Paused")
+})
+
+test("a routine lists its triggers and has an Add trigger menu", () => {
+  const html = item({ ...routine, triggerUrl: true })
+  assert.match(html, /<ul aria-labelledby="[^"]+"[^>]*>.*Weekdays at 09:17.*Trigger URL<\/button><\/li><\/ul>/)
+  assert.match(html, /<button[^>]*aria-label="Trigger URL: Brief"[^>]*>/)
+  assert.match(html, /<button[^>]*aria-label="Add trigger: Brief"[^>]*aria-haspopup="menu"[^>]*>/)
+  assert.notInclude(html, "GitHub")
+})
+
+test("a routine with only a trigger URL does not say it runs only on Run now", () => {
+  const html = item({ ...routine, schedule: "", nextRunAt: null, triggerUrl: true })
+  assert.notInclude(html, "Runs only on Run now")
+  assert.include(html, 'aria-label="Trigger URL: Brief"')
+  assert.notInclude(item(routine), 'aria-label="Trigger URL: Brief"')
+})
+
+const panel = (r: Routine, token: string | null) => {
+  vi.stubGlobal("window", { location: { origin: "http://127.0.0.1:7777" } })
+  try {
+    return renderToStaticMarkup(
+      <TriggerUrlPanel routine={r} token={token} onNewToken={async () => {}} onDeleteToken={async () => {}} />,
+    )
+  } finally {
+    vi.unstubAllGlobals()
+  }
+}
+
+test("a routine without a trigger URL shows the URL and Generate token only", () => {
+  const html = panel(routine, null)
+  assert.include(html, ">http://127.0.0.1:7777/api/routines/r1/fire</code>")
+  assert.include(html, "Generate token")
+  assert.notInclude(html, "Regenerate")
+  assert.notInclude(html, "Delete token")
+  assert.notInclude(html, "curl ")
+})
+
+test("a token the user just made shows once, with Copy and a curl example", () => {
+  const html = panel({ ...routine, triggerUrl: true }, "ABC123")
+  assert.include(html, ">ABC123</code>")
+  assert.include(html, "Copy token")
+  assert.include(html, "Handful can&#x27;t show it again after you close this.")
+  assert.include(
+    html,
+    `curl -X POST http://127.0.0.1:7777/api/routines/r1/fire \\\n  -H &quot;Authorization: Bearer ABC123&quot; \\\n  -H &quot;Content-Type: application/json&quot; \\\n  -d &#x27;{&quot;text&quot;: &quot;Deploy 412 finished. Smoke test failed.&quot;}&#x27;</pre>`,
+  )
+  assert.include(html, "Copy example")
+})
+
+test("a routine with a trigger URL offers Regenerate and Delete token, and never its token", () => {
+  const html = panel({ ...routine, triggerUrl: true }, null)
+  assert.include(html, "Regenerate")
+  assert.include(html, "Delete token")
+  assert.notInclude(html, "Generate token<")
+  assert.notInclude(html, "curl ")
+  assert.notInclude(html, "Copy token")
 })
 
 test("a routine's Runs button shows its run history on demand", () => {

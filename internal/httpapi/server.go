@@ -167,6 +167,9 @@ func build(svc *core.Service, runner *agent.Runner, ui fs.FS, log *slog.Logger, 
 	mux.HandleFunc("POST /api/bots/{id}/routines", s.createRoutine)
 	mux.HandleFunc("PATCH /api/routines/{id}", s.updateRoutine)
 	mux.HandleFunc("POST /api/routines/{id}/run", s.runRoutine)
+	mux.HandleFunc("POST "+firePattern, s.fireRoutine)
+	mux.HandleFunc("POST /api/routines/{id}/token", s.newRoutineToken)
+	mux.HandleFunc("DELETE /api/routines/{id}/token", s.deleteRoutineToken)
 	mux.HandleFunc("DELETE /api/routines/{id}", s.deleteRoutine)
 	mux.HandleFunc("GET /api/routines/{id}/runs", s.routineRuns)
 	mux.HandleFunc("GET /api/runs/{id}", s.eventRun)
@@ -943,6 +946,64 @@ func (s *server) runRoutine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]string{"turnId": turnID})
+}
+
+// fireRoutine starts an event run of a routine for a program that holds the routine's token, in
+// an Authorization: Bearer header. A token anywhere else is refused, so it stays out of URLs and
+// logs.
+func (s *server) fireRoutine(w http.ResponseWriter, r *http.Request) {
+	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	if r.URL.RawQuery != "" || !strings.EqualFold(scheme, "Bearer") || token == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": core.ErrBadToken.Error()})
+		return
+	}
+	var in struct {
+		Text string `json:"text"`
+	}
+	err := decodeOptional(r, &in)
+	var runID, botID string
+	if err == nil {
+		runID, botID, err = s.svc.FireRoutine(r.Context(), r.PathValue("id"), token, in.Text)
+	}
+	if err != nil {
+		s.failFire(w, r, err)
+		return
+	}
+	link := url.URL{Scheme: "http", Host: r.Host, Path: "/chat/" + botID, RawQuery: url.Values{"run": {runID}}.Encode()}
+	writeJSON(w, http.StatusAccepted, map[string]string{"runId": runID, "url": link.String()})
+}
+
+// failFire answers a refused fire: 401 for a token that is not the routine's, 413 for a body or
+// text over its limit, and what fail answers for the rest.
+func (s *server) failFire(w http.ResponseWriter, r *http.Request, err error) {
+	var tooBig *http.MaxBytesError
+	if errors.Is(err, core.ErrBadToken) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
+		return
+	}
+	if errors.Is(err, core.ErrTooLarge) || errors.As(err, &tooBig) {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": err.Error()})
+		return
+	}
+	s.fail(w, r, err)
+}
+
+// newRoutineToken gives a routine a trigger URL with a new token, which only this answer holds.
+func (s *server) newRoutineToken(w http.ResponseWriter, r *http.Request) {
+	token, err := s.svc.NewRoutineToken(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"token": token})
+}
+
+func (s *server) deleteRoutineToken(w http.ResponseWriter, r *http.Request) {
+	if err := s.svc.DeleteRoutineToken(r.Context(), r.PathValue("id")); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *server) deleteRoutine(w http.ResponseWriter, r *http.Request) {

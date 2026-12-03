@@ -133,6 +133,11 @@ UPDATE turns SET status = 'interrupted', error = sqlc.arg(reason), finished_at =
 WHERE status = 'queued' AND id IN (SELECT turn_id FROM routine_turns WHERE routine_id = sqlc.arg(routine_id))
 RETURNING id;
 
+-- name: CancelQueuedEventRuns :many
+UPDATE turns SET status = 'interrupted', error = sqlc.arg(reason), finished_at = sqlc.arg(at)
+WHERE status = 'queued' AND id IN (SELECT rr.turn_id FROM routine_runs rr WHERE rr.bot_id = sqlc.arg(bot_id))
+RETURNING id;
+
 -- name: ListQueuedTurnsPage :many
 -- One page of the queued turns in queue order: the leads' board turns when leads is 1, the
 -- others when it is 0. Event runs of routines come after every other turn.

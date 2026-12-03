@@ -34,9 +34,9 @@ func validEngine(engine string) (string, error) {
 	return engine, nil
 }
 
-// engineOf returns the stored engine of a bot, or Claude Code when it has none.
-func (s *Service) engineOf(ctx context.Context, id string) (string, error) {
-	engine, err := s.q.GetBotEngine(ctx, id)
+// engineOf returns the stored engine of a bot, or Claude Code when it has none, read with q.
+func engineOf(ctx context.Context, q *db.Queries, id string) (string, error) {
+	engine, err := q.GetBotEngine(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return EngineClaude, nil
 	}
@@ -59,24 +59,55 @@ func (s *Service) engines(ctx context.Context) (map[string]string, error) {
 	return engineOf, nil
 }
 
+// engineChanged is the error text of an event run that a change of its bot's engine cancelled.
+const engineChanged = "the engine changed"
+
 // storeEngine saves a bot's engine when it changed, and ends the bot's
 // sessions in its chat, its rooms and its steps, so that its next turn
-// starts a new session on the new engine.
-func (s *Service) storeEngine(ctx context.Context, q *db.Queries, id, old, engine string) error {
+// starts a new session on the new engine. It also cancels the bot's queued
+// event runs, which only Claude Code holds to their limits, and returns
+// their ids.
+func (s *Service) storeEngine(ctx context.Context, q *db.Queries, id, old, engine string) ([]string, error) {
 	if engine == old {
-		return nil
+		return nil, nil
 	}
 	if err := q.SetBotEngine(ctx, db.SetBotEngineParams{BotID: id, Engine: engine}); err != nil {
-		return fmt.Errorf("set the engine of bot %s: %w", id, err)
+		return nil, fmt.Errorf("set the engine of bot %s: %w", id, err)
 	}
 	if err := q.SetBotSession(ctx, db.SetBotSessionParams{ClaudeSessionID: "", UpdatedAt: s.nowMs(), ID: id}); err != nil {
-		return fmt.Errorf("end the session of bot %s: %w", id, err)
+		return nil, fmt.Errorf("end the session of bot %s: %w", id, err)
 	}
 	if err := q.ClearBotRoomSessions(ctx, id); err != nil {
-		return fmt.Errorf("end the room sessions of bot %s: %w", id, err)
+		return nil, fmt.Errorf("end the room sessions of bot %s: %w", id, err)
 	}
 	if err := q.DeleteBotStepSessions(ctx, id); err != nil {
-		return fmt.Errorf("end the step sessions of bot %s: %w", id, err)
+		return nil, fmt.Errorf("end the step sessions of bot %s: %w", id, err)
 	}
-	return nil
+	cancelled, err := q.CancelQueuedEventRuns(ctx, db.CancelQueuedEventRunsParams{Reason: engineChanged, At: sql.NullInt64{Int64: s.nowMs(), Valid: true}, BotID: id})
+	if err != nil {
+		return nil, fmt.Errorf("cancel the queued event runs of bot %s: %w", id, err)
+	}
+	return cancelled, nil
+}
+
+// engineRefusal is a conflict whose text is the whole answer.
+type engineRefusal string
+
+func (e engineRefusal) Error() string        { return string(e) }
+func (e engineRefusal) Is(target error) bool { return target == ErrConflict }
+
+// needsClaudeCode refuses, as a conflict, what routine r can't do while its
+// bot runs on Codex or Antigravity: their protocol has no turn or spending
+// limit, so an event run can't hold to the routine's limits. refused says what
+// did not happen, needs what needs Claude Code. Read with q.
+func needsClaudeCode(ctx context.Context, q *db.Queries, r Routine, refused, needs string) error {
+	engine, err := engineOf(ctx, q, r.BotID)
+	if err != nil || engine == EngineClaude {
+		return err
+	}
+	bot, err := q.GetBot(ctx, r.BotID)
+	if err != nil {
+		return fmt.Errorf("get bot %s: %w", r.BotID, err)
+	}
+	return engineRefusal(fmt.Sprintf("Routine %q %s: its bot %q runs on %s. %s need a bot on Claude Code.", r.Name, refused, bot.Name, EngineName(engine), needs))
 }

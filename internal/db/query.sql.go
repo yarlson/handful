@@ -312,6 +312,41 @@ func (q *Queries) AttachOffTaskTurn(ctx context.Context, arg AttachOffTaskTurnPa
 	return result.RowsAffected()
 }
 
+const cancelQueuedEventRuns = `-- name: CancelQueuedEventRuns :many
+UPDATE turns SET status = 'interrupted', error = ?1, finished_at = ?2
+WHERE status = 'queued' AND id IN (SELECT rr.turn_id FROM routine_runs rr WHERE rr.bot_id = ?3)
+RETURNING id
+`
+
+type CancelQueuedEventRunsParams struct {
+	Reason string        `json:"reason"`
+	At     sql.NullInt64 `json:"at"`
+	BotID  string        `json:"bot_id"`
+}
+
+func (q *Queries) CancelQueuedEventRuns(ctx context.Context, arg CancelQueuedEventRunsParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, cancelQueuedEventRuns, arg.Reason, arg.At, arg.BotID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const cancelQueuedGoalTurns = `-- name: CancelQueuedGoalTurns :exec
 UPDATE turns SET status = 'interrupted', error = 'the goal ended', finished_at = ?
 WHERE goal_id = ? AND status = 'queued' AND board_role <> ''

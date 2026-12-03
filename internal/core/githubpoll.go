@@ -263,7 +263,8 @@ func (p *githubPoll) handle(ctx context.Context, w githubWatch, e github.Event) 
 		limited := func(q *db.Queries) error { return p.record(ctx, q, w, e, githubLimited) }
 		return p.s.skipEventRun(ctx, w.RoutineID, EventTrigger{StartedBy: startedBy}, limited)
 	case errors.Is(err, ErrConflict), errors.Is(err, ErrNotFound):
-		// The routine was paused or deleted during the poll.
+		// The routine was paused or deleted during the poll, or its bot runs on an engine
+		// without event runs.
 		return nil
 	}
 	return err

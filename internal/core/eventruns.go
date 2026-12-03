@@ -94,8 +94,8 @@ type EventTrigger struct {
 }
 
 // StartEventRun queues an event run of routine id with text, records it as the routine's
-// last run and puts the run's line in the bot's chat. It refuses a paused routine
-// (ErrConflict), text over MaxEventText characters (ErrTooLarge) and a run past an hourly limit
+// last run and puts the run's line in the bot's chat. It refuses a paused routine and a routine
+// whose bot runs on Codex or Antigravity (ErrConflict), text over MaxEventText characters (ErrTooLarge) and a run past an hourly limit
 // (ErrTooMany, with the time when the routine accepts runs again). It returns the run's id,
 // which is its turn's id.
 func (s *Service) StartEventRun(ctx context.Context, id string, trigger EventTrigger, text string) (string, error) {
@@ -119,6 +119,9 @@ func (s *Service) startEventRun(ctx context.Context, id string, trigger EventTri
 		}
 		if !r.Enabled {
 			return conflict("routine %q is paused; resume it to run it with text", r.Name)
+		}
+		if err := needsClaudeCode(ctx, q, r, "did not run", "Runs with text and trigger URLs"); err != nil {
+			return err
 		}
 		if err := s.eventRunAllowed(ctx, q, r, now); err != nil {
 			return err

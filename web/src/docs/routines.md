@@ -16,6 +16,8 @@ The **Routines** tab shows each routine with its **Triggers**. **Add trigger** a
 - **Edit** changes the name, the prompt, the schedule and the [limits](#limits).
 - The bin deletes the routine and its triggers.
 
+For a bot on Codex or Antigravity, **Run now** takes no text and **Add trigger** offers only **Schedule**: runs with text and trigger URLs need a bot on Claude Code. A trigger URL made before a switch to Codex or Antigravity stays, but is off until the bot runs on Claude Code again.
+
 When you change a routine, the bot gets a notice.
 
 ## Schedule
@@ -26,7 +28,7 @@ A scheduled run is a turn in the bot's chat, with the chat's history and all of 
 
 - Two runs must be at least 5 minutes apart.
 - While a scheduled run or a Run now without text waits in the queue, for example for a busy bot or a usage limit, the schedule adds no run. Its times only move the next run. A waiting event run does not stop the schedule.
-- Changing, pausing or deleting a routine drops its runs that have not started.
+- Changing, pausing or deleting a routine drops its runs that have not started. A switch of the bot to Codex or Antigravity drops its runs with text that have not started.
 
 ## Run now with text
 

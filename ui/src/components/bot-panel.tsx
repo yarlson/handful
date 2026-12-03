@@ -72,7 +72,7 @@ import {
   type RoutineField,
 } from "@/lib/routines"
 import { runDuration } from "@/lib/runs"
-import { engineHints, engineOptions } from "@/lib/engines"
+import { engineHints, engineOptions, eventRunsOff } from "@/lib/engines"
 import {
   ACTIONS,
   CATEGORIES,
@@ -238,9 +238,18 @@ function MemoryTab({ bot, version }: { bot: Bot; version: number }) {
   )
 }
 
-// RunNowForm runs a routine now, with optional text for the run. An error, such as an hourly
-// limit with the time when the routine accepts runs again, shows in the form.
-export function RunNowForm({ onRun, onCancel }: { onRun: (text: string) => Promise<unknown>; onCancel: () => void }) {
+// RunNowForm runs a routine now, with optional text for the run, or, with noText, as on its
+// schedule. An error, such as an hourly limit with the time when the routine accepts runs again,
+// shows in the form.
+export function RunNowForm({
+  noText,
+  onRun,
+  onCancel,
+}: {
+  noText?: boolean
+  onRun: (text: string) => Promise<unknown>
+  onCancel: () => void
+}) {
   const [text, setText] = useState("")
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -264,23 +273,27 @@ export function RunNowForm({ onRun, onCancel }: { onRun: (text: string) => Promi
         void run()
       }}
     >
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={`${id}-text`}>Text for this run</Label>
-        <Textarea
-          id={`${id}-text`}
-          rows={5}
-          value={text}
-          onChange={(e) => {
-            setText(e.target.value)
-            setError(null)
-          }}
-          aria-describedby={`${id}-help`}
-        />
-        <p id={`${id}-help`} className="text-muted-foreground text-xs">
-          Optional. With text, the routine runs in a new session with fewer tools, and the text reaches it as untrusted
-          data in a routine-fire-payload block. Without text, it runs as on its schedule.
-        </p>
-      </div>
+      {noText ? (
+        <p className="text-xs">Runs with text need a bot on Claude Code. This run runs as on the routine's schedule.</p>
+      ) : (
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor={`${id}-text`}>Text for this run</Label>
+          <Textarea
+            id={`${id}-text`}
+            rows={5}
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value)
+              setError(null)
+            }}
+            aria-describedby={`${id}-help`}
+          />
+          <p id={`${id}-help`} className="text-muted-foreground text-xs">
+            Optional. With text, the routine runs in a new session with fewer tools, and the text reaches it as
+            untrusted data in a routine-fire-payload block. Without text, it runs as on its schedule.
+          </p>
+        </div>
+      )}
       {error && (
         <p role="alert" className="text-destructive text-xs">
           {error}
@@ -358,15 +371,17 @@ function RunHistory({
 
 // TriggerUrlPanel shows a routine's trigger URL on this Handful and its token actions. token is
 // the token that the user just made: it shows only until the dialog closes, since the server keeps
-// only its hash.
+// only its hash. offOn names the bot's engine while the URL is off.
 export function TriggerUrlPanel({
   routine: r,
   token,
+  offOn,
   onNewToken,
   onDeleteToken,
 }: {
   routine: Routine
   token: string | null
+  offOn?: string
   onNewToken: () => Promise<unknown>
   onDeleteToken: () => Promise<unknown>
 }) {
@@ -440,6 +455,12 @@ export function TriggerUrlPanel({
         </div>
       )}
       {!r.triggerUrl && !token && <p className="text-xs">The URL works once the routine has a token.</p>}
+      {offOn && (
+        <p className="text-xs font-medium">
+          This URL is off while the bot runs on {offOn}. Switch the bot back to Claude Code to use it, or delete the
+          token.
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-destructive text-xs">
           {error}
@@ -457,15 +478,17 @@ export function TriggerUrlPanel({
                 <Trash2 /> Delete token
               </Button>
             </Confirm>
-            <Confirm
-              question="Make a new token? The old one stops working at once."
-              action="Regenerate"
-              onConfirm={() => void act(onNewToken)}
-            >
-              <Button variant="outline" disabled={busy}>
-                Regenerate
-              </Button>
-            </Confirm>
+            {!offOn && (
+              <Confirm
+                question="Make a new token? The old one stops working at once."
+                action="Regenerate"
+                onConfirm={() => void act(onNewToken)}
+              >
+                <Button variant="outline" disabled={busy}>
+                  Regenerate
+                </Button>
+              </Confirm>
+            )}
           </>
         ) : (
           <Button disabled={busy} onClick={() => void act(onNewToken)}>
@@ -660,10 +683,12 @@ export function GitHubTriggerForm({
 export function GitHubTriggerLine({
   trigger: t,
   routine,
+  off,
   onRemove,
 }: {
   trigger: GitHubTrigger
   routine: string
+  off?: boolean
   onRemove: () => void
 }) {
   const words = `${t.repo}, ${eventWords(t)}`
@@ -672,6 +697,7 @@ export function GitHubTriggerLine({
       <div className="flex min-w-0 flex-1 flex-col">
         <span className="[overflow-wrap:anywhere]">
           GitHub: {words}
+          {off && <span> · off: needs a bot on Claude Code</span>}
           {t.filters.length > 0 && (
             <span className="text-muted-foreground"> · where {t.filters.map(filterWords).join(", ")}</span>
           )}
@@ -699,9 +725,40 @@ export function GitHubTriggerLine({
 const menuItem =
   "focus:bg-accent focus:text-accent-foreground flex cursor-default items-center rounded-sm px-2 py-1.5 text-sm outline-none select-none"
 
+// EventTriggerItem is an Add trigger item for a trigger that starts runs with text. With off, it
+// is disabled and says why.
+export function EventTriggerItem({
+  off,
+  onSelect,
+  children,
+}: {
+  off: boolean
+  onSelect: () => void
+  children: string
+}) {
+  if (!off)
+    return (
+      <DropdownMenu.Item className={menuItem} onSelect={onSelect}>
+        {children}
+      </DropdownMenu.Item>
+    )
+  return (
+    <DropdownMenu.Item
+      disabled
+      className="text-muted-foreground flex cursor-default flex-col items-start rounded-sm px-2 py-1.5 text-sm outline-none select-none"
+    >
+      {children}
+      <span className="text-xs">Needs a bot on Claude Code</span>
+    </DropdownMenu.Item>
+  )
+}
+
 // RoutineItem is one routine: its name, prompt and triggers, with its actions and its run history.
+// eventRunsOff names the bot's engine when it is not Claude Code: then the routine takes no runs
+// with text and its trigger URL and GitHub triggers are off.
 export function RoutineItem({
   routine: r,
+  eventRunsOff,
   when,
   version,
   onEnabled,
@@ -715,6 +772,7 @@ export function RoutineItem({
   onRead,
 }: {
   routine: Routine
+  eventRunsOff?: string
   when: (ms: number | null) => string
   version: number
   onEnabled: (enabled: boolean) => void
@@ -762,12 +820,12 @@ export function RoutineItem({
                 <DropdownMenu.Item className={menuItem} onSelect={onEdit}>
                   Schedule
                 </DropdownMenu.Item>
-                <DropdownMenu.Item className={menuItem} onSelect={() => setGitHub(true)}>
+                <EventTriggerItem off={!!eventRunsOff} onSelect={() => setGitHub(true)}>
                   GitHub event
-                </DropdownMenu.Item>
-                <DropdownMenu.Item className={menuItem} onSelect={() => setTriggerUrl(true)}>
+                </EventTriggerItem>
+                <EventTriggerItem off={!!eventRunsOff} onSelect={() => setTriggerUrl(true)}>
                   Trigger URL
-                </DropdownMenu.Item>
+                </EventTriggerItem>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
@@ -797,10 +855,17 @@ export function RoutineItem({
                 >
                   Trigger URL
                 </Button>
+                {eventRunsOff && <span> · off: needs a bot on Claude Code</span>}
               </li>
             )}
             {r.githubTriggers.map((t) => (
-              <GitHubTriggerLine key={t.id} trigger={t} routine={r.name} onRemove={() => onRemoveGitHubTrigger(t.id)} />
+              <GitHubTriggerLine
+                key={t.id}
+                trigger={t}
+                routine={r.name}
+                off={!!eventRunsOff}
+                onRemove={() => onRemoveGitHubTrigger(t.id)}
+              />
             ))}
           </ul>
         ) : (
@@ -822,6 +887,7 @@ export function RoutineItem({
           <TriggerUrlPanel
             routine={r}
             token={token}
+            offOn={eventRunsOff}
             onNewToken={async () => setToken(await onNewToken())}
             onDeleteToken={async () => {
               await onDeleteToken()
@@ -872,6 +938,7 @@ export function RoutineItem({
               </DialogDescription>
             </DialogHeader>
             <RunNowForm
+              noText={!!eventRunsOff}
               onRun={async (text) => {
                 await onRun(text)
                 setRunning(false)
@@ -1111,6 +1178,7 @@ function RoutinesTab({ bot, version, onRead }: { bot: Bot; version: number; onRe
   const { data, error, reload, setError } = useLoad(() => api.routines(bot.id), `${bot.id}:${version}`)
   // editing is the id of the routine in its form, "new" for a new one, or null.
   const [editing, setEditing] = useState<string | null>(null)
+  const off = eventRunsOff(bot.engine)
   const act = async (f: () => Promise<unknown>) => {
     try {
       await f()
@@ -1147,7 +1215,7 @@ function RoutinesTab({ bot, version, onRead }: { bot: Bot; version: number; onRe
           <RoutineForm
             key={r.id}
             routine={r}
-            limits={r.limits}
+            limits={off ? undefined : r.limits}
             onSave={(text, limits) => saved(() => api.updateRoutine(r.id, { ...text, limits }))}
             onCancel={() => setEditing(null)}
           />
@@ -1155,6 +1223,7 @@ function RoutinesTab({ bot, version, onRead }: { bot: Bot; version: number; onRe
           <RoutineItem
             key={r.id}
             routine={r}
+            eventRunsOff={off}
             when={when}
             version={version}
             onEnabled={(v) => void act(() => api.updateRoutine(r.id, { enabled: v }))}

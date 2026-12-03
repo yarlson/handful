@@ -1,9 +1,11 @@
+import { DropdownMenu } from "radix-ui"
 import { renderToStaticMarkup } from "react-dom/server"
 import { assert, test, vi } from "vitest"
 import type { Bot, GitHubTrigger, Routine, RoutineRun } from "@/lib/api"
 import { failed, saved } from "@/lib/save"
 import {
   AllowedTools,
+  EventTriggerItem,
   GitHubTriggerForm,
   LimitsFields,
   MemoryFact,
@@ -230,10 +232,11 @@ const routine: Routine = {
   githubTriggers: [],
 }
 
-const item = (r: Routine) =>
+const item = (r: Routine, eventRunsOff?: string) =>
   renderToStaticMarkup(
     <RoutineItem
       routine={r}
+      eventRunsOff={eventRunsOff}
       when={() => "today"}
       version={0}
       onEnabled={() => {}}
@@ -371,11 +374,17 @@ test("the GitHub event form has the repository, the event, both skips on with th
   assert.match(html, /<button[^>]*type="submit"[^>]*disabled=""[^>]*>Save<\/button>/)
 })
 
-const panel = (r: Routine, token: string | null) => {
+const panel = (r: Routine, token: string | null, offOn?: string) => {
   vi.stubGlobal("window", { location: { origin: "http://127.0.0.1:7777" } })
   try {
     return renderToStaticMarkup(
-      <TriggerUrlPanel routine={r} token={token} onNewToken={async () => {}} onDeleteToken={async () => {}} />,
+      <TriggerUrlPanel
+        routine={r}
+        token={token}
+        offOn={offOn}
+        onNewToken={async () => {}}
+        onDeleteToken={async () => {}}
+      />,
     )
   } finally {
     vi.unstubAllGlobals()
@@ -546,4 +555,53 @@ test("a limits error shows under the Limits section", () => {
     limits({}, "The turn limit must be a whole number from 1 to 500, or off."),
     "from 1 to 500, or off.</p>",
   )
+})
+
+test("for a bot on Codex, Run now takes no text and says it runs as on the schedule", () => {
+  const html = renderToStaticMarkup(<RunNowForm noText onRun={async () => {}} onCancel={() => {}} />)
+  assert.include(html, "Runs with text need a bot on Claude Code. This run runs as on the routine&#x27;s schedule.")
+  assert.notInclude(html, "<textarea")
+  assert.notInclude(html, "Text for this run")
+  assert.notInclude(html, "Optional. With text")
+  assert.match(html, /<button[^>]*type="submit"[^>]*>(?:(?!<\/button>).)*Run<\/button>/)
+})
+
+const menu = (off: boolean) =>
+  renderToStaticMarkup(
+    <DropdownMenu.Root open>
+      <DropdownMenu.Trigger>Add trigger</DropdownMenu.Trigger>
+      <DropdownMenu.Content>
+        <EventTriggerItem off={off} onSelect={() => {}}>
+          Trigger URL
+        </EventTriggerItem>
+      </DropdownMenu.Content>
+    </DropdownMenu.Root>,
+  )
+
+test("Add trigger disables Trigger URL with why for a bot that is not on Claude Code", () => {
+  assert.match(
+    menu(true),
+    /<div role="menuitem" aria-disabled="true"[^>]*>Trigger URL<span[^>]*>Needs a bot on Claude Code<\/span><\/div>/,
+  )
+  assert.match(menu(false), /<div role="menuitem" class="[^"]*"[^>]*>Trigger URL<\/div>/)
+  assert.notInclude(menu(false), "Needs a bot on Claude Code")
+})
+
+test("a trigger URL and a GitHub trigger made before a switch to Codex show as off", () => {
+  const r = { ...routine, triggerUrl: true, githubTriggers: [githubTrigger] }
+  const html = item(r, "Codex")
+  assert.match(html, />Trigger URL<\/button><span> · off: needs a bot on Claude Code<\/span><\/li>/)
+  assert.include(html, "GitHub: Owner/Repo, pull request opened<span> · off: needs a bot on Claude Code</span>")
+  assert.notInclude(item(r), "off: needs")
+})
+
+test("the dialog of an off trigger URL says why, keeps Delete token and drops Regenerate", () => {
+  const html = panel({ ...routine, triggerUrl: true }, null, "Antigravity")
+  assert.include(
+    html,
+    "This URL is off while the bot runs on Antigravity. Switch the bot back to Claude Code to use it, or delete the token.",
+  )
+  assert.include(html, "Delete token")
+  assert.notInclude(html, "Regenerate")
+  assert.notInclude(panel({ ...routine, triggerUrl: true }, null), "This URL is off")
 })

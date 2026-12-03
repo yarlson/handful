@@ -39,6 +39,8 @@ type Routine struct {
 	Limits RoutineLimits `json:"limits"`
 	// TriggerURL reports whether the routine has a trigger URL, a token that starts its event runs.
 	TriggerURL bool `json:"triggerUrl"`
+	// GitHubTriggers are the routine's GitHub triggers, oldest first.
+	GitHubTriggers []GitHubTrigger `json:"githubTriggers"`
 }
 
 // RoutinePatch changes a routine. A nil field keeps its value.
@@ -57,8 +59,14 @@ func nullableMs(v sql.NullInt64) *int64 {
 	return &v.Int64
 }
 
+// RunsOnlyOnRunNow reports whether routine r has no trigger: no schedule, no trigger URL and no
+// GitHub trigger.
+func (r Routine) RunsOnlyOnRunNow() bool {
+	return r.Schedule == "" && !r.TriggerURL && len(r.GitHubTriggers) == 0
+}
+
 func toRoutine(r db.Routine, limits RoutineLimits) Routine {
-	return Routine{ID: r.ID, BotID: r.BotID, Name: r.Name, Prompt: r.Prompt, Schedule: r.Schedule, Enabled: r.Enabled == 1, NextRunAt: nullableMs(r.NextRunAt), LastRunAt: nullableMs(r.LastRunAt), LastRunBy: r.LastRunBy.String, CreatedAt: r.CreatedAt, Limits: limits}
+	return Routine{ID: r.ID, BotID: r.BotID, Name: r.Name, Prompt: r.Prompt, Schedule: r.Schedule, Enabled: r.Enabled == 1, NextRunAt: nullableMs(r.NextRunAt), LastRunAt: nullableMs(r.LastRunAt), LastRunBy: r.LastRunBy.String, CreatedAt: r.CreatedAt, Limits: limits, GitHubTriggers: []GitHubTrigger{}}
 }
 
 var cronParser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
@@ -165,11 +173,11 @@ func (s *Service) CreateRoutine(ctx context.Context, botID, name, prompt, schedu
 }
 
 func (s *Service) GetRoutine(ctx context.Context, id string) (Routine, error) {
-	return getRoutine(ctx, s.q, id)
+	return s.getRoutine(ctx, s.q, id)
 }
 
 // getRoutine returns routine id, read with q.
-func getRoutine(ctx context.Context, q *db.Queries, id string) (Routine, error) {
+func (s *Service) getRoutine(ctx context.Context, q *db.Queries, id string) (Routine, error) {
 	row, err := q.GetRoutine(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Routine{}, notFound("routine", id)
@@ -183,6 +191,9 @@ func getRoutine(ctx context.Context, q *db.Queries, id string) (Routine, error) 
 	}
 	r := toRoutine(row, limits)
 	if r.TriggerURL, err = hasToken(ctx, q, id); err != nil {
+		return Routine{}, err
+	}
+	if r.GitHubTriggers, err = s.githubTriggers(ctx, q, id); err != nil {
 		return Routine{}, err
 	}
 	return r, nil
@@ -205,6 +216,10 @@ func (s *Service) ListRoutines(ctx context.Context, botID string) ([]Routine, er
 	if err != nil {
 		return nil, fmt.Errorf("list the trigger URLs of bot %s: %w", botID, err)
 	}
+	githubTriggers, err := s.githubTriggersOfBot(ctx, botID)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]Routine, 0, len(rows))
 	for _, r := range rows {
 		l, ok := limits[r.ID]
@@ -213,6 +228,7 @@ func (s *Service) ListRoutines(ctx context.Context, botID string) ([]Routine, er
 		}
 		routine := toRoutine(r, l)
 		routine.TriggerURL = slices.Contains(tokens, r.ID)
+		routine.GitHubTriggers = append(routine.GitHubTriggers, githubTriggers[r.ID]...)
 		out = append(out, routine)
 	}
 	return out, nil
@@ -247,19 +263,46 @@ func (s *Service) UpdateRoutine(ctx context.Context, id string, p RoutinePatch, 
 	if err != nil {
 		return Routine{}, err
 	}
-	row, err := s.storeRoutine(ctx, db.UpdateRoutineParams{Name: name, Prompt: prompt, Schedule: schedule, Enabled: boolInt(enabled), NextRunAt: next, UpdatedAt: s.nowMs(), ID: id}, limits)
+	var restarts []db.RestartPausedGitHubTriggersParams
+	if !cur.Enabled && enabled {
+		if restarts, err = s.githubRestarts(ctx, cur); err != nil {
+			return Routine{}, err
+		}
+	}
+	row, err := s.storeRoutine(ctx, db.UpdateRoutineParams{Name: name, Prompt: prompt, Schedule: schedule, Enabled: boolInt(enabled), NextRunAt: next, UpdatedAt: s.nowMs(), ID: id}, limits, restarts)
 	if err != nil {
 		return Routine{}, err
 	}
 	updated := toRoutine(row, limits)
-	updated.TriggerURL = cur.TriggerURL
-	if changed := routineChanges(cur, updated); byBot == "" && len(changed) > 0 {
-		text := fmt.Sprintf("The user changed routine %q: %s.", cur.Name, strings.Join(changed, ", "))
-		if err := s.noticeRoutine(ctx, cur.BotID, "routine-updated", text); err != nil {
-			return Routine{}, err
-		}
+	updated.TriggerURL, updated.GitHubTriggers = cur.TriggerURL, cur.GitHubTriggers
+	return updated, s.noteRoutineChange(ctx, cur, updated, byBot)
+}
+
+// noteRoutineChange tells the bot of routine cur what the user changed in it. When bot byBot
+// made the change, the bot's chat gets a line only for a changed schedule, which is a trigger.
+func (s *Service) noteRoutineChange(ctx context.Context, cur, updated Routine, byBot string) error {
+	if byBot != "" {
+		return s.noteTriggerChange(ctx, cur, byBot, scheduleChange(cur.Schedule, updated))
 	}
-	return updated, nil
+	changed := routineChanges(cur, updated)
+	if len(changed) == 0 {
+		return nil
+	}
+	return s.noticeRoutine(ctx, cur.BotID, "routine-updated", fmt.Sprintf("The user changed routine %q: %s.", cur.Name, strings.Join(changed, ", ")))
+}
+
+// scheduleChange words how routine r's schedule changed from old, or returns "" when it did not.
+func scheduleChange(old string, r Routine) string {
+	if old == r.Schedule {
+		return ""
+	}
+	if old == "" {
+		return fmt.Sprintf("Added a schedule to %q: %s", r.Name, r.Schedule)
+	}
+	if r.Schedule == "" {
+		return fmt.Sprintf("Removed the schedule from %q: %s", r.Name, old)
+	}
+	return fmt.Sprintf("Changed the schedule of %q to %s (was %s)", r.Name, r.Schedule, old)
 }
 
 // applyTo returns cur's name, prompt, schedule and enabled state with the patch's values in
@@ -282,8 +325,9 @@ func (p RoutinePatch) applyTo(cur Routine) (name, prompt, schedule string, enabl
 }
 
 // storeRoutine saves a changed routine with its limits and ends its queued runs, which hold its
-// old version.
-func (s *Service) storeRoutine(ctx context.Context, arg db.UpdateRoutineParams, limits RoutineLimits) (db.Routine, error) {
+// old version. When the change resumes the routine, its GitHub triggers start again from
+// restarts.
+func (s *Service) storeRoutine(ctx context.Context, arg db.UpdateRoutineParams, limits RoutineLimits, restarts []db.RestartPausedGitHubTriggersParams) (db.Routine, error) {
 	var row db.Routine
 	var cancelled []string
 	err := s.inTx(ctx, func(q *db.Queries) (err error) {
@@ -292,8 +336,10 @@ func (s *Service) storeRoutine(ctx context.Context, arg db.UpdateRoutineParams, 
 		}
 		// Before the update, a paused routine is still paused: a resume does not replay the
 		// GitHub events that came while it was paused.
-		if err := q.RestartPausedGitHubTriggers(ctx, db.RestartPausedGitHubTriggersParams{Since: arg.UpdatedAt, RoutineID: arg.ID}); err != nil {
-			return fmt.Errorf("restart the GitHub triggers of routine %s: %w", arg.ID, err)
+		for _, restart := range restarts {
+			if err := q.RestartPausedGitHubTriggers(ctx, restart); err != nil {
+				return fmt.Errorf("restart the GitHub triggers of routine %s on %s: %w", arg.ID, restart.Repo, err)
+			}
 		}
 		if row, err = q.UpdateRoutine(ctx, arg); err != nil {
 			return fmt.Errorf("update routine %s: %w", arg.ID, err)
@@ -344,8 +390,8 @@ func (s *Service) noticeRoutine(ctx context.Context, botID, kind, text string) e
 	return nil
 }
 
-// DeleteRoutine deletes a routine. byBot names the bot that deleted it; empty
-// means the user, and then the routine's bot gets a notice.
+// DeleteRoutine deletes a routine and its triggers. byBot names the bot that deleted it, which
+// then gets a line in its chat; empty means the user, and then the routine's bot gets a notice.
 func (s *Service) DeleteRoutine(ctx context.Context, id, byBot string) error {
 	cur, err := s.GetRoutine(ctx, id)
 	if err != nil {
@@ -374,7 +420,7 @@ func (s *Service) DeleteRoutine(ctx context.Context, id, byBot string) error {
 	if byBot == "" {
 		return s.noticeRoutine(ctx, cur.BotID, "routine-deleted", fmt.Sprintf("The user deleted routine %q.", cur.Name))
 	}
-	return nil
+	return s.noteTriggerChange(ctx, cur, byBot, fmt.Sprintf("Deleted routine %q", cur.Name))
 }
 
 // RunRoutineNow queues one on-demand run of the routine and records it as

@@ -113,7 +113,7 @@ func (s *Service) startEventRun(ctx context.Context, id string, trigger EventTri
 	// The routine is read in the transaction, so a pause or an edit that commits first is seen:
 	// it cancels only the runs queued before it.
 	err := s.inTx(ctx, func(q *db.Queries) (err error) {
-		r, err := getRoutine(ctx, q, id)
+		r, err := s.getRoutine(ctx, q, id)
 		if err != nil {
 			return err
 		}

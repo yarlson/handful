@@ -228,11 +228,19 @@ type artifactInput struct {
 }
 
 type routineInput struct {
-	Action   string `json:"action" jsonschema:"create, update, pause, resume, delete, run_now or list"`
+	Action   string `json:"action" jsonschema:"create, update, pause, resume, delete, run_now, list, add_github_trigger or remove_github_trigger"`
 	ID       string `json:"id,omitempty" jsonschema:"routine id; required except for create and list"`
 	Name     string `json:"name,omitempty" jsonschema:"short name; required on create"`
 	Prompt   string `json:"prompt,omitempty" jsonschema:"what to do each time it fires, written as an intent for your future self; required on create"`
-	Schedule string `json:"schedule,omitempty" jsonschema:"5-field cron in the user's time zone, or @hourly/@daily/@weekly/@every 2h; required on create"`
+	Schedule string `json:"schedule,omitempty" jsonschema:"5-field cron in the user's time zone, or @hourly/@daily/@weekly/@every 2h; optional, since a routine can run on its GitHub triggers instead; on update, none removes the schedule"`
+	// The fields of add_github_trigger and remove_github_trigger.
+	TriggerID       string              `json:"trigger_id,omitempty" jsonschema:"remove_github_trigger: the trigger's id, from list"`
+	Repo            string              `json:"repo,omitempty" jsonschema:"add_github_trigger: the repository, owner/name"`
+	Event           string              `json:"event,omitempty" jsonschema:"add_github_trigger: pull_request, issue or release"`
+	EventAction     string              `json:"event_action,omitempty" jsonschema:"add_github_trigger: one action, or empty for any action. pull_request: opened, closed, merged, reopened, assigned, unassigned, labeled or unlabeled; issue: opened, closed, reopened, assigned, unassigned, labeled or unlabeled; release: published"`
+	Filters         []core.GitHubFilter `json:"filters,omitempty" jsonschema:"add_github_trigger: optional rows that must all match, at most 10, each with field, op and value. Fields of pull_request: author, title, body, base_branch, head_branch, labels, is_draft, is_merged; of issue: author, title, body, labels; release has none. op: equals, contains, starts_with, is_one_of or is_not_one_of (a comma-separated list), or matches_regex (the whole value). is_draft and is_merged take equals with true or false"`
+	SkipMyAccount   *bool               `json:"skip_my_account,omitempty" jsonschema:"add_github_trigger: skip events by the user's own GitHub account; default true. You act on GitHub as the user, so with it off your own action can start the routine again"`
+	SkipBotAccounts *bool               `json:"skip_bot_accounts,omitempty" jsonschema:"add_github_trigger: skip events by accounts whose login ends in [bot]; default true"`
 }
 
 type skillInput struct {
@@ -310,7 +318,7 @@ func newToolServer(svc *core.Service, current func() (runContext, bool), meta fu
 	addRunTool(s, current, &mcp.Tool{Name: "send_to_agent", Description: sendToAgentDescription(inTeam(svc, current))}, h.sendToAgent)
 	addRunTool(s, current, &mcp.Tool{Name: "read_room", Description: "Read the latest messages of a room you are in, oldest first, with the files they carry. Each line starts with the message's #seq; pass the oldest one as before_seq to read further back. Reading does not change what your next room turn shows as new."}, h.readRoom)
 	addRunTool(s, current, &mcp.Tool{Name: "update_memory", Description: fmt.Sprintf("Save a durable fact (write), replace one (write with replaces) or drop one by its exact text (forget). A fact is one sentence of at most %d characters; keep long lists in a file in your working directory. Save without asking and mention it only in passing.", core.MaxFactLen)}, h.updateMemory)
-	addRunTool(s, current, &mcp.Tool{Name: "update_routine", Description: "Create, change, pause, resume, delete, run or list your routines: saved prompts that run on a schedule, even while the user is away."}, h.updateRoutine)
+	addRunTool(s, current, &mcp.Tool{Name: "update_routine", Description: "Create, change, pause, resume, delete, run or list your routines: saved prompts that run on a schedule or on GitHub events, even while the user is away. add_github_trigger runs a routine on each matching pull request, issue or release event of a repository, read with the GitHub CLI login; events reach Handful within minutes, sometimes hours. Only the user can turn on a routine's trigger URL, in the app."}, h.updateRoutine)
 	addRunTool(s, current, &mcp.Tool{Name: "update_skill", Description: "Save, rewrite, delete or list reusable skills (SKILL.md recipes). A skill is shared by all of the user's bots (scope user, the default), or only yours (scope agent); your own skill wins over a shared one with the same id. A skill has no trigger; use a routine for scheduled work."}, h.updateSkill)
 	addRunTool(s, current, &mcp.Tool{Name: "update_profile", Description: "Change your display name and/or standing instructions. Fields you omit stay the same."}, h.updateProfile)
 	if inTeam(svc, current) || inAnyTeam(svc, current) {
@@ -617,8 +625,12 @@ func routineAction(ctx context.Context, svc *core.Service, rc runContext, in rou
 		return c.runNow()
 	case "list":
 		return c.list()
+	case "add_github_trigger":
+		return c.addGitHubTrigger()
+	case "remove_github_trigger":
+		return c.removeGitHubTrigger()
 	}
-	return nil, nil, fmt.Errorf("action must be create, update, pause, resume, delete, run_now or list")
+	return nil, nil, fmt.Errorf("action must be create, update, pause, resume, delete, run_now, list, add_github_trigger or remove_github_trigger")
 }
 
 // routineCall is one call of update_routine by the bot of rc.
@@ -642,24 +654,52 @@ func (c routineCall) owned() error {
 	return nil
 }
 
+// describe words routine r for the bot: its schedule, state, last run and triggers, with
+// each GitHub trigger on a line of its own.
 func (c routineCall) describe(r core.Routine) string {
 	next := "paused"
 	if r.Enabled && r.NextRunAt != nil {
 		next = "next run " + time.UnixMilli(*r.NextRunAt).In(c.svc.Location()).Format("Mon Jan 2 15:04 MST")
-	} else if r.Enabled && r.Schedule == "" {
+	} else if r.Enabled && r.RunsOnlyOnRunNow() {
 		next = "runs only on Run now"
+	} else if r.Enabled {
+		next = "enabled"
 	}
 	if last := lastRun(r, c.svc.Location()); last != "" {
 		next += ", " + last
 	}
-	return fmt.Sprintf("%q (id %s, schedule %q, %s)", r.Name, r.ID, r.Schedule, next)
+	if r.TriggerURL {
+		next += ", trigger URL on"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%q (id %s, schedule %q, %s)", r.Name, r.ID, r.Schedule, next)
+	for _, t := range r.GitHubTriggers {
+		fmt.Fprintf(&b, "\n  GitHub trigger %s: %s%s. %s, %s.", t.ID, t.Summary(), t.Details(), t.State, filteredToday(t.FilteredToday))
+		if t.Note != "" {
+			b.WriteString(" " + t.Note)
+		}
+	}
+	return b.String()
+}
+
+// filteredToday words how many events the skips and filters of a trigger dropped today.
+func filteredToday(n int64) string {
+	if n == 1 {
+		return "1 event filtered out today"
+	}
+	return fmt.Sprintf("%d events filtered out today", n)
+}
+
+// schedule returns the schedule of the call, where none means no schedule.
+func (in routineInput) schedule() string {
+	if in.Schedule == "none" {
+		return ""
+	}
+	return in.Schedule
 }
 
 func (c routineCall) create() (*mcp.CallToolResult, any, error) {
-	if strings.TrimSpace(c.in.Schedule) == "" {
-		return nil, nil, fmt.Errorf("give the routine a schedule: a 5-field cron or @hourly/@daily/@weekly/@every 2h")
-	}
-	r, err := c.svc.CreateRoutine(c.ctx, c.rc.BotID, c.in.Name, c.in.Prompt, c.in.Schedule)
+	r, err := c.svc.CreateRoutine(c.ctx, c.rc.BotID, c.in.Name, c.in.Prompt, c.in.schedule())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -678,7 +718,7 @@ func (c routineCall) update() (*mcp.CallToolResult, any, error) {
 		p.Prompt = &c.in.Prompt
 	}
 	if c.in.Schedule != "" {
-		p.Schedule = &c.in.Schedule
+		p.Schedule = new(c.in.schedule())
 	}
 	r, err := c.svc.UpdateRoutine(c.ctx, c.in.ID, p, c.rc.BotName)
 	if err != nil {
@@ -732,6 +772,28 @@ func (c routineCall) list() (*mcp.CallToolResult, any, error) {
 		fmt.Fprintf(&b, "- %s\n  prompt: %s\n", c.describe(r), r.Prompt)
 	}
 	return textResult("%s", b.String()), nil, nil
+}
+
+func (c routineCall) addGitHubTrigger() (*mcp.CallToolResult, any, error) {
+	if err := c.owned(); err != nil {
+		return nil, nil, err
+	}
+	spec := core.GitHubTriggerSpec{Repo: c.in.Repo, Category: c.in.Event, Action: c.in.EventAction, Filters: c.in.Filters, SkipMine: c.in.SkipMyAccount, SkipBots: c.in.SkipBotAccounts}
+	t, err := c.svc.AddGitHubTrigger(c.ctx, c.in.ID, spec, c.rc.BotName)
+	if err != nil {
+		return nil, nil, err
+	}
+	return textResult("Added GitHub trigger %s: %s%s. It runs the routine on the matching events that GitHub lists from now on; they reach Handful within minutes, sometimes hours.", t.ID, t.Summary(), t.Details()), nil, nil
+}
+
+func (c routineCall) removeGitHubTrigger() (*mcp.CallToolResult, any, error) {
+	if err := c.owned(); err != nil {
+		return nil, nil, err
+	}
+	if err := c.svc.DeleteGitHubTrigger(c.ctx, c.in.ID, c.in.TriggerID, c.rc.BotName); err != nil {
+		return nil, nil, err
+	}
+	return textResult("Removed GitHub trigger %s.", c.in.TriggerID), nil, nil
 }
 
 // artifactNote ends every artifact tool description.

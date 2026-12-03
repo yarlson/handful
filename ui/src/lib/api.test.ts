@@ -95,6 +95,24 @@ test("trigger URL token calls go to the server's routes", async () => {
   ])
 })
 
+test("GitHub trigger calls go to their routine's routes", async () => {
+  const calls = stubFetch(200)
+  const spec = {
+    repo: "owner/name",
+    category: "issue" as const,
+    action: "opened",
+    filters: [{ field: "labels", op: "is_one_of", value: "bug" }],
+    skipMine: true,
+    skipBots: false,
+  }
+  await api.addGitHubTrigger("r1", spec)
+  await api.deleteGitHubTrigger("r1", "gt1")
+  assert.deepEqual(calls, [
+    { method: "POST", url: "/api/routines/r1/github-triggers", body: spec },
+    { method: "DELETE", url: "/api/routines/r1/github-triggers/gt1", body: undefined },
+  ])
+})
+
 test("event run calls go to the server's routes", async () => {
   const calls = stubFetch(200)
   await api.routineRuns("r1")

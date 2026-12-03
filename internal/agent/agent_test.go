@@ -563,8 +563,8 @@ func newHarness(t *testing.T, mode string) *harness {
 }
 
 // newHarnessWith makes a harness whose bots inherit a global model and
-// effort, as from the flags; "" sets none.
-func newHarnessWith(t *testing.T, mode, model, effort string) *harness {
+// effort, as from the flags; "" sets none. opts go to the service.
+func newHarnessWith(t *testing.T, mode, model, effort string, opts ...core.Option) *harness {
 	t.Helper()
 	dir := t.TempDir()
 	conn, err := dbtest.Open(context.Background(), filepath.Join(dir, "yargpt.db"))
@@ -579,7 +579,7 @@ func newHarnessWith(t *testing.T, mode, model, effort string) *harness {
 		return core.DefaultFromFlag
 	}
 	d := core.NewDefaults(model, flag(model), effort, flag(effort), func(string) string { return "" })
-	svc, err := core.New(conn, dir, time.UTC, core.WithDefaults(d))
+	svc, err := core.New(conn, dir, time.UTC, append([]core.Option{core.WithDefaults(d)}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4065,17 +4065,30 @@ func TestUpdateRoutineToolEditsPausesResumesAndDeletesOwnRoutines(t *testing.T) 
 	for _, action := range []string{"update", "pause", "resume", "delete", "run_now"} {
 		call(map[string]any{"action": action, "id": theirs.ID, "name": "Mine"}, true, "belongs to another bot")
 	}
-	call(map[string]any{"action": "create", "name": "Ad hoc", "prompt": "Check the inbox."}, true, "give the routine a schedule")
-	adHoc, err := h.svc.CreateRoutine(ctx, bot.ID, "Ad hoc", "Check the inbox.", "")
-	if err != nil {
-		t.Fatal(err)
+	call(map[string]any{"action": "update", "id": r.ID, "schedule": "none"}, false, `"Riddle" (id `+r.ID+`, schedule "", runs only on Run now)`)
+	call(map[string]any{"action": "update", "id": r.ID, "schedule": "0 7 * * *"}, false, `schedule "0 7 * * *", next run`)
+	text, isErr := callText(t, cs, "update_routine", map[string]any{"action": "create", "name": "Ad hoc", "prompt": "Check the inbox.", "schedule": "none"})
+	adHoc := regexp.MustCompile(`id (\S+),`).FindStringSubmatch(text)
+	if isErr || adHoc == nil || !strings.Contains(text, `Created routine "Ad hoc" (id `+adHoc[1]+`, schedule "", runs only on Run now).`) {
+		t.Fatalf("create without a schedule = %q (error %v); want a routine that runs only on Run now", text, isErr)
 	}
-	call(map[string]any{"action": "list"}, false, `"Ad hoc" (id `+adHoc.ID+`, schedule "", runs only on Run now)`)
-	call(map[string]any{"action": "delete", "id": adHoc.ID}, false, "Deleted routine "+adHoc.ID+".")
+	call(map[string]any{"action": "list"}, false, `"Ad hoc" (id `+adHoc[1]+`, schedule "", runs only on Run now)`)
+	call(map[string]any{"action": "delete", "id": adHoc[1]}, false, "Deleted routine "+adHoc[1]+".")
 	call(map[string]any{"action": "delete", "id": r.ID}, false, "Deleted routine "+r.ID+".")
 	call(map[string]any{"action": "delete", "id": r.ID}, true, "")
 	call(map[string]any{"action": "list"}, false, "No routines.")
-	call(map[string]any{"action": "rename"}, true, "action must be create, update, pause, resume, delete, run_now or list")
+	call(map[string]any{"action": "rename"}, true, "action must be create, update, pause, resume, delete, run_now, list, add_github_trigger or remove_github_trigger")
+
+	want := []string{
+		`Changed the schedule of "Pun" to 0 7 * * * (was 0 8 * * *)`,
+		`Removed the schedule from "Riddle": 0 7 * * *`,
+		`Added a schedule to "Riddle": 0 7 * * *`,
+		`Deleted routine "Ad hoc"`,
+		`Deleted routine "Riddle"`,
+	}
+	if got := triggerLines(t, h, bot.ID); !slices.Equal(got, want) {
+		t.Errorf("chat lines = %q, want %q", got, want)
+	}
 }
 
 func TestSystemPromptSaysWhichRoutinesRunOnlyOnRunNow(t *testing.T) {
@@ -4084,13 +4097,49 @@ func TestSystemPromptSaysWhichRoutinesRunOnlyOnRunNow(t *testing.T) {
 	got := systemPrompt(promptContext{Bot: core.Bot{ID: "me", Name: "Fixer"}, Now: time.Date(2026, 12, 3, 8, 0, 0, 0, time.UTC), Routines: []core.Routine{
 		{ID: "r1", Name: "Triage", Schedule: "17 9 * * *", Enabled: true, NextRunAt: &next},
 		{ID: "r2", Name: "Ad hoc", Enabled: true},
+		{ID: "r3", Name: "Deploys", Enabled: true, TriggerURL: true},
+		{ID: "r4", Name: "Review", Enabled: true, GitHubTriggers: []core.GitHubTrigger{
+			{ID: "g1", Repo: "Owner/Repo", Category: "pull_request", Action: "opened", SkipMine: true, SkipBots: true, State: "Checked 08:41", FilteredToday: 3},
+			{ID: "g2", Repo: "Owner/Repo", Category: "issue", Filters: []core.GitHubFilter{{Field: "labels", Op: "is_one_of", Value: "bug"}}, SkipBots: true},
+		}},
 	}})
 	for _, want := range []string{
 		"- id r1: \"Triage\", schedule \"17 9 * * *\" (enabled, next Fri Dec 4 09:17)\n",
 		"- id r2: \"Ad hoc\", schedule \"\" (enabled, runs only on Run now)\n",
+		"- id r3: \"Deploys\", schedule \"\" (enabled, trigger URL on)\n",
+		"- id r4: \"Review\", schedule \"\" (enabled)\n" +
+			"  - GitHub trigger g1: Owner/Repo, pull request opened\n" +
+			"  - GitHub trigger g2: Owner/Repo, any issue event; filters: labels is one of \"bug\"; \"Skip events by my GitHub account\" off\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("prompt lacks the routine line %q:\n%s", want, got)
+		}
+	}
+}
+
+// githubTriggerLine is the Routines line that sends "tell me when" on GitHub to a GitHub
+// trigger.
+const githubTriggerLine = `For "tell me when something happens on GitHub" (a pull request, an issue or a release), add a GitHub trigger to the routine with update_routine add_github_trigger instead of a schedule that polls; a schedule is optional.`
+
+func TestTheGitHubTriggerLineIsInEveryPromptThatHasUpdateRoutine(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 3, 8, 0, 0, 0, time.UTC)
+	ana, bo := core.Bot{ID: "a", Name: "Ana"}, core.Bot{ID: "b", Name: "Bo"}
+	team := core.Bot{ID: "t", Name: "Ship", Kind: core.KindRoom, Members: []core.Member{{ID: "a", Name: "Ana"}, {ID: "b", Name: "Bo"}}, Team: &core.Team{LeadID: "a"}}
+	room := core.Bot{ID: "r", Name: "Lounge", Kind: core.KindRoom, Members: team.Members}
+	for name, c := range map[string]struct {
+		pc   promptContext
+		want bool
+	}{
+		"own chat":        {promptContext{Bot: ana, Now: now}, true},
+		"room":            {promptContext{Bot: ana, InRoom: true, Rooms: []core.Bot{room}, Now: now}, true},
+		"the lead's team": {promptContext{Bot: ana, Team: &team, InRoom: true, Rooms: []core.Bot{team}, Now: now}, true},
+		"a member's team": {promptContext{Bot: bo, Team: &team, InRoom: true, Rooms: []core.Bot{team}, Now: now}, true},
+		"Builder":         {promptContext{Bot: core.Bot{ID: "x", Name: "Builder", Role: core.RoleBuilder}, Now: now}, true},
+		"an event run":    {promptContext{Bot: ana, Now: now, EventRun: true}, false},
+	} {
+		if got := strings.Contains(systemPrompt(c.pc), githubTriggerLine); got != c.want {
+			t.Errorf("%s: prompt has the GitHub trigger line = %v, want %v", name, got, c.want)
 		}
 	}
 }

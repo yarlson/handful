@@ -1,9 +1,10 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { assert, test, vi } from "vitest"
-import type { Bot, Routine, RoutineRun } from "@/lib/api"
+import type { Bot, GitHubTrigger, Routine, RoutineRun } from "@/lib/api"
 import { failed, saved } from "@/lib/save"
 import {
   AllowedTools,
+  GitHubTriggerForm,
   LimitsFields,
   MemoryFact,
   RoutineForm,
@@ -203,6 +204,7 @@ const routine: Routine = {
   createdAt: 1,
   limits: { maxTurns: 100, maxBudgetUsd: 0, allowGrants: false },
   triggerUrl: false,
+  githubTriggers: [],
 }
 
 const item = (r: Routine) =>
@@ -217,6 +219,8 @@ const item = (r: Routine) =>
       onDelete={() => {}}
       onNewToken={async () => "TOKEN"}
       onDeleteToken={async () => {}}
+      onAddGitHubTrigger={async () => {}}
+      onRemoveGitHubTrigger={() => {}}
       onRead={() => {}}
     />,
   )
@@ -272,6 +276,76 @@ test("a routine with only a trigger URL does not say it runs only on Run now", (
   assert.notInclude(html, "Runs only on Run now")
   assert.include(html, 'aria-label="Trigger URL: Brief"')
   assert.notInclude(item(routine), 'aria-label="Trigger URL: Brief"')
+})
+
+const githubTrigger: GitHubTrigger = {
+  id: "g1",
+  routineId: "r1",
+  repo: "Owner/Repo",
+  category: "pull_request",
+  action: "opened",
+  filters: [{ field: "base_branch", op: "equals", value: "main" }],
+  skipMine: true,
+  skipBots: true,
+  createdAt: 1,
+  state: "Checked 08:41",
+  filteredToday: 14,
+  note: "",
+}
+
+test("a GitHub trigger shows what it watches, its state, its filtered count and Remove", () => {
+  const html = item({ ...routine, schedule: "", nextRunAt: null, githubTriggers: [githubTrigger] })
+  assert.notInclude(html, "Runs only on Run now")
+  assert.include(html, "GitHub: Owner/Repo, pull request opened")
+  assert.include(html, "where base branch equals &quot;main&quot;")
+  assert.include(html, "Checked 08:41 · 14 events filtered out today")
+  assert.notInclude(html, "run it")
+  const remove =
+    html.match(/<button[^>]*aria-label="Remove GitHub trigger: Brief, Owner\/Repo, pull request opened"[^>]*>/)?.[0] ??
+    ""
+  assert.include(remove, 'aria-haspopup="dialog"')
+})
+
+test("a GitHub trigger shows its error state, its skips that are off and its missed-events note", () => {
+  const html = item({
+    ...routine,
+    githubTriggers: [
+      {
+        ...githubTrigger,
+        action: "",
+        filters: [],
+        skipMine: false,
+        skipBots: false,
+        state: "Not signed in to the GitHub CLI",
+        filteredToday: 1,
+        note: "Some events may be missed: more than GitHub keeps came while Handful was off.",
+      },
+    ],
+  })
+  assert.include(html, "GitHub: Owner/Repo, any pull request event</span>")
+  assert.include(
+    html,
+    "Not signed in to the GitHub CLI · 1 event filtered out today · my account&#x27;s events run it · bot accounts&#x27; events run it",
+  )
+  assert.include(html, ">Some events may be missed: more than GitHub keeps came while Handful was off.</span>")
+})
+
+test("the GitHub event form has the repository, the event, both skips on with the hint, and the delay", () => {
+  const html = renderToStaticMarkup(<GitHubTriggerForm onSave={async () => {}} onCancel={() => {}} />)
+  assert.match(html, /<label[^>]*>Repository<\/label><input[^>]*placeholder="owner\/name"/)
+  assert.include(html, ">Pull request</span>")
+  assert.include(html, ">any action</span>")
+  assert.include(html, "Add filter")
+  assert.equal(html.match(/role="switch" aria-checked="true"/g)?.length, 2)
+  assert.include(html, ">Skip events by my GitHub account</label>")
+  assert.include(html, ">Skip events by bot accounts</label>")
+  assert.include(
+    html,
+    "Your own pull requests, merges, labels and issues will not start this routine. Your bots act as you on GitHub, so this stops loops.",
+  )
+  assert.notInclude(html, "With this off")
+  assert.include(html, "GitHub events reach Handful within minutes, sometimes hours.")
+  assert.match(html, /<button[^>]*type="submit"[^>]*disabled=""[^>]*>Save<\/button>/)
 })
 
 const panel = (r: Routine, token: string | null) => {
@@ -380,7 +454,7 @@ test("a routine with a name and a prompt but no schedule can be saved", () => {
     <RoutineForm routine={{ ...routine, schedule: "" }} onSave={async () => {}} onCancel={() => {}} />,
   )
   assert.notMatch(html, /<button[^>]*type="submit"[^>]*disabled/)
-  assert.include(html, "Empty: the routine runs only on Run now.")
+  assert.include(html, "Empty: no schedule.")
 })
 
 test("the routine form shows the routine and its schedule in words", () => {

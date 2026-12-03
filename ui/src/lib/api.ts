@@ -162,6 +162,34 @@ export type Routine = {
   limits: RoutineLimits
   // triggerUrl is whether the routine has a trigger URL; its token never comes back from the server.
   triggerUrl: boolean
+  githubTriggers: GitHubTrigger[]
+}
+
+export type GitHubCategory = "pull_request" | "issue" | "release"
+
+// GitHubFilter is one filter row of a GitHub trigger; field and op are the server's names, such
+// as "base_branch" and "is_one_of".
+export type GitHubFilter = { field: string; op: string; value: string }
+
+// GitHubTriggerSpec is a new GitHub trigger; action "" is any action of the category.
+export type GitHubTriggerSpec = {
+  repo: string
+  category: GitHubCategory
+  action: string
+  filters: GitHubFilter[]
+  skipMine: boolean
+  skipBots: boolean
+}
+
+// GitHubTrigger is a saved GitHub trigger. state is the state of the repository's polls, such
+// as "Checked 08:41" or why the last poll failed; note warns that some events may be missed.
+export type GitHubTrigger = GitHubTriggerSpec & {
+  id: string
+  routineId: string
+  createdAt: number
+  state: string
+  filteredToday: number
+  note: string
 }
 
 // RoutineLimits bound each event run of a routine; 0 turns a limit off.
@@ -545,6 +573,10 @@ export const api = {
   // that holds the token.
   newRoutineToken: (id: string) => request<{ token: string }>("POST", `/api/routines/${id}/token`, {}),
   deleteRoutineToken: (id: string) => request<void>("DELETE", `/api/routines/${id}/token`),
+  addGitHubTrigger: (id: string, spec: GitHubTriggerSpec) =>
+    request<GitHubTrigger>("POST", `/api/routines/${id}/github-triggers`, spec),
+  deleteGitHubTrigger: (id: string, trigger: string) =>
+    request<void>("DELETE", `/api/routines/${id}/github-triggers/${trigger}`),
   routineRuns: (id: string) => request<RoutineRun[]>("GET", `/api/routines/${id}/runs`),
   // run returns an event run with its entries after the seq after, at most RUN_PAGE of them.
   run: (id: string, after = 0) => request<RunTranscript>("GET", `/api/runs/${id}${after ? `?after=${after}` : ""}`),

@@ -32,6 +32,8 @@ type promptContext struct {
 	Groups           []core.Bot // for Builder: the user's rooms and teams
 	// Defaults are the global model and effort, which a member line shows when nothing else sets them.
 	Defaults core.Defaults
+	// EventRun marks the prompt of an event run, which has no update_routine.
+	EventRun bool
 }
 
 // formatFact renders a fact with who wrote it. authors maps bot ids to the
@@ -147,30 +149,8 @@ Each fact says who wrote it. A fact "from the user" was added by the user in the
 - Save what you learn with update_memory without asking: tier "profile" for identity and standing preferences (keep it small), "log" for dated events and decisions, "note" for short-lived context. Correct a fact with a write whose replaces holds the old fact's exact text. A fact is at most %d characters; keep long lists (such as GIFs already used) in a file in your working directory.
 - Never store passwords, keys, card numbers or other secrets in memory.
 
-## Routines
-A routine is a saved prompt that runs on a schedule even while the user is away. When a request is recurring, time-based or "tell me when X", create a routine with update_routine instead of doing it once; when you are unsure it is wanted, offer it in one sentence. Write the routine prompt as an intent for your future self, not a frozen tool recipe.
 `, core.MaxFactLen)
-	fmt.Fprintf(&b, "Schedules are 5-field cron in the user's time zone (%s), or @hourly, @daily, @weekly, \"@every 2h\"; runs must be at least 5 minutes apart. Do not use :00 or :30 unless the user asked for that exact time.\n", loc)
-	b.WriteString("Your routines:\n")
-	if len(pc.Routines) == 0 {
-		b.WriteString("- (none)\n")
-	}
-	for _, r := range pc.Routines {
-		state := "paused"
-		if r.Enabled {
-			state = "enabled"
-			if r.NextRunAt != nil {
-				state += ", next " + time.UnixMilli(*r.NextRunAt).In(loc).Format("Mon Jan 2 15:04")
-			}
-			if r.Schedule == "" {
-				state += ", runs only on Run now"
-			}
-		}
-		if last := lastRun(r, loc); last != "" {
-			state += ", " + last
-		}
-		fmt.Fprintf(&b, "- id %s: %q, schedule %q (%s)\n", r.ID, r.Name, r.Schedule, state)
-	}
+	b.WriteString(routinesSection(pc))
 	fmt.Fprintf(&b, `%s%s
 ## Skills
 Skills are reusable recipes (SKILL.md files) that the Skill tool lists by description. When you finish a multi-step process the user will likely want again, save it with update_skill: a name, a one-line "use when ..." description and generic steps without user-specific details. A skill is shared by all of the user's bots (scope "user", the default); scope "agent" saves it for you only, and your own skill wins over a shared one with the same name.
@@ -184,6 +164,46 @@ Change your own name or standing instructions with update_profile when the user 
 ## Time
 Each turn message starts with the current time in a timestamp tag; this prompt can be older than the turn. A turn that Claude Code starts after a background task reports has no timestamp: run date when the time matters. Time zone: %s.
 `, collaborationSection(pc), builderSection(pc), pc.Now.Format("MST"))
+	return b.String()
+}
+
+// routinesSection tells the bot what routines are and lists its own.
+func routinesSection(pc promptContext) string {
+	loc := pc.Now.Location()
+	var b strings.Builder
+	b.WriteString(`## Routines
+A routine is a saved prompt that runs on a schedule even while the user is away. When a request is recurring, time-based or "tell me when X", create a routine with update_routine instead of doing it once; when you are unsure it is wanted, offer it in one sentence. Write the routine prompt as an intent for your future self, not a frozen tool recipe.
+`)
+	if !pc.EventRun {
+		b.WriteString("For \"tell me when something happens on GitHub\" (a pull request, an issue or a release), add a GitHub trigger to the routine with update_routine add_github_trigger instead of a schedule that polls; a schedule is optional.\n")
+	}
+	fmt.Fprintf(&b, "Schedules are 5-field cron in the user's time zone (%s), or @hourly, @daily, @weekly, \"@every 2h\"; runs must be at least 5 minutes apart. Do not use :00 or :30 unless the user asked for that exact time.\n", loc)
+	b.WriteString("Your routines:\n")
+	if len(pc.Routines) == 0 {
+		b.WriteString("- (none)\n")
+	}
+	for _, r := range pc.Routines {
+		state := "paused"
+		if r.Enabled {
+			state = "enabled"
+			if r.NextRunAt != nil {
+				state += ", next " + time.UnixMilli(*r.NextRunAt).In(loc).Format("Mon Jan 2 15:04")
+			}
+			if r.RunsOnlyOnRunNow() {
+				state += ", runs only on Run now"
+			}
+		}
+		if last := lastRun(r, loc); last != "" {
+			state += ", " + last
+		}
+		if r.TriggerURL {
+			state += ", trigger URL on"
+		}
+		fmt.Fprintf(&b, "- id %s: %q, schedule %q (%s)\n", r.ID, r.Name, r.Schedule, state)
+		for _, t := range r.GitHubTriggers {
+			fmt.Fprintf(&b, "  - GitHub trigger %s: %s%s\n", t.ID, t.Summary(), t.Details())
+		}
+	}
 	return b.String()
 }
 

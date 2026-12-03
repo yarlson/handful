@@ -956,11 +956,16 @@ func (q *Queries) DeleteBot(ctx context.Context, id string) error {
 }
 
 const deleteGitHubTrigger = `-- name: DeleteGitHubTrigger :execrows
-DELETE FROM github_triggers WHERE id = ?
+DELETE FROM github_triggers WHERE id = ? AND routine_id = ?
 `
 
-func (q *Queries) DeleteGitHubTrigger(ctx context.Context, id string) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteGitHubTrigger, id)
+type DeleteGitHubTriggerParams struct {
+	ID        string `json:"id"`
+	RoutineID string `json:"routine_id"`
+}
+
+func (q *Queries) DeleteGitHubTrigger(ctx context.Context, arg DeleteGitHubTriggerParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteGitHubTrigger, arg.ID, arg.RoutineID)
 	if err != nil {
 		return 0, err
 	}
@@ -1135,6 +1140,28 @@ func (q *Queries) EventRunTimeAtRank(ctx context.Context, arg EventRunTimeAtRank
 	var created_at int64
 	err := row.Scan(&created_at)
 	return created_at, err
+}
+
+const failGitHubRepo = `-- name: FailGitHubRepo :exec
+UPDATE github_repos SET next_poll_at = ?, limited_until = ?, error = ? WHERE repo = ?
+`
+
+type FailGitHubRepoParams struct {
+	NextPollAt   int64  `json:"next_poll_at"`
+	LimitedUntil int64  `json:"limited_until"`
+	Error        string `json:"error"`
+	Repo         string `json:"repo"`
+}
+
+// A read of repo failed: it waits until next_poll_at, and error, when set, is its state.
+func (q *Queries) FailGitHubRepo(ctx context.Context, arg FailGitHubRepoParams) error {
+	_, err := q.db.ExecContext(ctx, failGitHubRepo,
+		arg.NextPollAt,
+		arg.LimitedUntil,
+		arg.Error,
+		arg.Repo,
+	)
+	return err
 }
 
 const failedLeadTurnsSinceDone = `-- name: FailedLeadTurnsSinceDone :one
@@ -3246,6 +3273,76 @@ func (q *Queries) ListGitHubTriggers(ctx context.Context, arg ListGitHubTriggers
 	var items []ListGitHubTriggersRow
 	for rows.Next() {
 		var i ListGitHubTriggersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RoutineID,
+			&i.Repo,
+			&i.Category,
+			&i.Action,
+			&i.Filters,
+			&i.SkipMine,
+			&i.SkipBots,
+			&i.MissedAt,
+			&i.CreatedAt,
+			&i.LimitedUntil,
+			&i.CheckedAt,
+			&i.Error,
+			&i.Filtered,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGitHubTriggersOfBot = `-- name: ListGitHubTriggersOfBot :many
+SELECT t.id, t.routine_id, t.repo, t.category, t.action, t.filters, t.skip_mine, t.skip_bots, t.missed_at, t.created_at,
+  r.limited_until, r.checked_at, r.error,
+  (SELECT COUNT(*) FROM github_events e WHERE e.trigger_id = t.id AND e.outcome = 'filtered' AND e.created_at >= ?1) AS filtered
+FROM github_triggers t JOIN github_repos r ON r.repo = t.repo JOIN routines ro ON ro.id = t.routine_id
+WHERE ro.bot_id = ?2
+ORDER BY t.created_at, t.rowid
+`
+
+type ListGitHubTriggersOfBotParams struct {
+	DayStart int64  `json:"day_start"`
+	BotID    string `json:"bot_id"`
+}
+
+type ListGitHubTriggersOfBotRow struct {
+	ID           string        `json:"id"`
+	RoutineID    string        `json:"routine_id"`
+	Repo         string        `json:"repo"`
+	Category     string        `json:"category"`
+	Action       string        `json:"action"`
+	Filters      string        `json:"filters"`
+	SkipMine     int64         `json:"skip_mine"`
+	SkipBots     int64         `json:"skip_bots"`
+	MissedAt     sql.NullInt64 `json:"missed_at"`
+	CreatedAt    int64         `json:"created_at"`
+	LimitedUntil int64         `json:"limited_until"`
+	CheckedAt    sql.NullInt64 `json:"checked_at"`
+	Error        string        `json:"error"`
+	Filtered     int64         `json:"filtered"`
+}
+
+// ListGitHubTriggers for every routine of bot bot_id.
+func (q *Queries) ListGitHubTriggersOfBot(ctx context.Context, arg ListGitHubTriggersOfBotParams) ([]ListGitHubTriggersOfBotRow, error) {
+	rows, err := q.db.QueryContext(ctx, listGitHubTriggersOfBot, arg.DayStart, arg.BotID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListGitHubTriggersOfBotRow
+	for rows.Next() {
+		var i ListGitHubTriggersOfBotRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.RoutineID,
@@ -5404,18 +5501,26 @@ func (q *Queries) RequeueTurn(ctx context.Context, id string) (int64, error) {
 }
 
 const restartPausedGitHubTriggers = `-- name: RestartPausedGitHubTriggers :exec
-UPDATE github_triggers SET since = ?1
-WHERE routine_id = ?2 AND (SELECT enabled FROM routines WHERE id = ?2) = 0
+UPDATE github_triggers SET since = ?1, mark = COALESCE(?2, mark)
+WHERE routine_id = ?3 AND repo = ?4 AND (SELECT enabled FROM routines WHERE id = ?3) = 0
 `
 
 type RestartPausedGitHubTriggersParams struct {
-	Since     int64  `json:"since"`
-	RoutineID string `json:"routine_id"`
+	Since     int64          `json:"since"`
+	Mark      sql.NullString `json:"mark"`
+	RoutineID string         `json:"routine_id"`
+	Repo      string         `json:"repo"`
 }
 
-// The triggers of routine routine_id start from since, if the routine is paused: it resumes.
+// The triggers of routine routine_id on repo start from since and mark, if the routine is
+// paused: it resumes. A null mark keeps each trigger's mark.
 func (q *Queries) RestartPausedGitHubTriggers(ctx context.Context, arg RestartPausedGitHubTriggersParams) error {
-	_, err := q.db.ExecContext(ctx, restartPausedGitHubTriggers, arg.Since, arg.RoutineID)
+	_, err := q.db.ExecContext(ctx, restartPausedGitHubTriggers,
+		arg.Since,
+		arg.Mark,
+		arg.RoutineID,
+		arg.Repo,
+	)
 	return err
 }
 

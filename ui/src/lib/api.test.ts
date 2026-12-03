@@ -85,6 +85,16 @@ test("routine calls go to the server's routes with their bodies", async () => {
   ])
 })
 
+test("trigger URL token calls go to the server's routes", async () => {
+  const calls = stubFetch(200)
+  await api.newRoutineToken("r1")
+  await api.deleteRoutineToken("r1")
+  assert.deepEqual(calls, [
+    { method: "POST", url: "/api/routines/r1/token", body: {} },
+    { method: "DELETE", url: "/api/routines/r1/token", body: undefined },
+  ])
+})
+
 test("event run calls go to the server's routes", async () => {
   const calls = stubFetch(200)
   await api.routineRuns("r1")

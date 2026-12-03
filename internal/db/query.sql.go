@@ -957,6 +957,15 @@ func (q *Queries) DeleteRoutine(ctx context.Context, id string) (int64, error) {
 	return result.RowsAffected()
 }
 
+const deleteRoutineToken = `-- name: DeleteRoutineToken :exec
+DELETE FROM routine_tokens WHERE routine_id = ?
+`
+
+func (q *Queries) DeleteRoutineToken(ctx context.Context, routineID string) error {
+	_, err := q.db.ExecContext(ctx, deleteRoutineToken, routineID)
+	return err
+}
+
 const deleteTeamReviewer = `-- name: DeleteTeamReviewer :exec
 DELETE FROM team_reviewers WHERE team_id = ?
 `
@@ -1468,6 +1477,17 @@ func (q *Queries) GetRoutineRun(ctx context.Context, turnID string) (RoutineRun,
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const getRoutineTokenHash = `-- name: GetRoutineTokenHash :one
+SELECT token_hash FROM routine_tokens WHERE routine_id = ?
+`
+
+func (q *Queries) GetRoutineTokenHash(ctx context.Context, routineID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getRoutineTokenHash, routineID)
+	var token_hash string
+	err := row.Scan(&token_hash)
+	return token_hash, err
 }
 
 const getSessionPrompt = `-- name: GetSessionPrompt :one
@@ -4313,6 +4333,33 @@ func (q *Queries) ListRoutineSkips(ctx context.Context, arg ListRoutineSkipsPara
 	return items, nil
 }
 
+const listRoutineTokensOfBot = `-- name: ListRoutineTokensOfBot :many
+SELECT t.routine_id FROM routine_tokens t JOIN routines r ON r.id = t.routine_id WHERE r.bot_id = ?
+`
+
+func (q *Queries) ListRoutineTokensOfBot(ctx context.Context, botID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listRoutineTokensOfBot, botID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var routine_id string
+		if err := rows.Scan(&routine_id); err != nil {
+			return nil, err
+		}
+		items = append(items, routine_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRoutines = `-- name: ListRoutines :many
 SELECT id, bot_id, name, prompt, schedule, enabled, next_run_at, last_run_at, created_at, updated_at, last_run_by FROM routines WHERE bot_id = ? ORDER BY created_at, rowid
 `
@@ -5540,6 +5587,22 @@ type SetRoutineRunStopParams struct {
 
 func (q *Queries) SetRoutineRunStop(ctx context.Context, arg SetRoutineRunStopParams) error {
 	_, err := q.db.ExecContext(ctx, setRoutineRunStop, arg.Stop, arg.TurnID)
+	return err
+}
+
+const setRoutineToken = `-- name: SetRoutineToken :exec
+INSERT INTO routine_tokens (routine_id, token_hash, created_at) VALUES (?, ?, ?)
+ON CONFLICT (routine_id) DO UPDATE SET token_hash = excluded.token_hash, created_at = excluded.created_at
+`
+
+type SetRoutineTokenParams struct {
+	RoutineID string `json:"routine_id"`
+	TokenHash string `json:"token_hash"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+func (q *Queries) SetRoutineToken(ctx context.Context, arg SetRoutineTokenParams) error {
+	_, err := q.db.ExecContext(ctx, setRoutineToken, arg.RoutineID, arg.TokenHash, arg.CreatedAt)
 	return err
 }
 

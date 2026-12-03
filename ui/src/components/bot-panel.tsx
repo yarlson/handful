@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react"
-import { RadioGroup as RadioGroupPrimitive } from "radix-ui"
-import { History, Pencil, Play, Plus, Trash2, X } from "lucide-react"
+import { DropdownMenu, RadioGroup as RadioGroupPrimitive } from "radix-ui"
+import { ChevronDown, History, Pencil, Play, Plus, Trash2, X } from "lucide-react"
 import {
   api,
   type Bot,
@@ -333,8 +333,131 @@ function RunHistory({
   )
 }
 
-// RoutineItem is one routine: its name, prompt, schedule and next run, with its actions and its
-// run history.
+// TriggerUrlPanel shows a routine's trigger URL on this Handful and its token actions. token is
+// the token that the user just made: it shows only until the dialog closes, since the server keeps
+// only its hash.
+export function TriggerUrlPanel({
+  routine: r,
+  token,
+  onNewToken,
+  onDeleteToken,
+}: {
+  routine: Routine
+  token: string | null
+  onNewToken: () => Promise<unknown>
+  onDeleteToken: () => Promise<unknown>
+}) {
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [urlCopy, copyUrl] = useCopy()
+  const [tokenCopy, copyToken] = useCopy()
+  const [exampleCopy, copyExample] = useCopy()
+  const shownUrl = useRef<HTMLElement>(null)
+  const shownToken = useRef<HTMLElement>(null)
+  const shownExample = useRef<HTMLPreElement>(null)
+  const act = async (f: () => Promise<unknown>) => {
+    setBusy(true)
+    setError(null)
+    try {
+      await f()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const url = `${window.location.origin}/api/routines/${r.id}/fire`
+  const example = [
+    `curl -X POST ${url} \\`,
+    `  -H "Authorization: Bearer ${token}" \\`,
+    `  -H "Content-Type: application/json" \\`,
+    `  -d '{"text": "Deploy 412 finished. Smoke test failed."}'`,
+  ].join("\n")
+  return (
+    <div className="flex min-w-0 flex-col gap-3 text-sm">
+      <p className="text-muted-foreground text-xs">
+        A program on this computer starts this routine with a POST to this URL. The routine's token goes in an
+        Authorization: Bearer header, and the request's text reaches the run as untrusted data.
+      </p>
+      <div className="flex flex-col gap-1.5">
+        <Label>URL</Label>
+        <code ref={shownUrl} className="font-mono text-xs [overflow-wrap:anywhere]">
+          {url}
+        </code>
+        <div>
+          <Button size="sm" variant="outline" onClick={() => copyUrl(url, () => shownUrl.current)}>
+            {copyLabel(urlCopy, "Copy URL")}
+          </Button>
+        </div>
+      </div>
+      {token && (
+        <div className="flex flex-col gap-1.5">
+          <Label>Token</Label>
+          <code ref={shownToken} className="font-mono text-xs [overflow-wrap:anywhere]">
+            {token}
+          </code>
+          <p className="text-xs font-medium">Copy the token now. Handful can't show it again after you close this.</p>
+          <div>
+            <Button size="sm" variant="outline" onClick={() => copyToken(token, () => shownToken.current)}>
+              {copyLabel(tokenCopy, "Copy token")}
+            </Button>
+          </div>
+          <Label>Example</Label>
+          <pre
+            ref={shownExample}
+            className="bg-sidebar-foreground/5 overflow-x-auto rounded-sm p-2 font-mono text-xs whitespace-pre"
+          >
+            {example}
+          </pre>
+          <div>
+            <Button size="sm" variant="outline" onClick={() => copyExample(example, () => shownExample.current)}>
+              {copyLabel(exampleCopy, "Copy example")}
+            </Button>
+          </div>
+        </div>
+      )}
+      {!r.triggerUrl && !token && <p className="text-xs">The URL works once the routine has a token.</p>}
+      {error && (
+        <p role="alert" className="text-destructive text-xs">
+          {error}
+        </p>
+      )}
+      <DialogFooter>
+        {r.triggerUrl ? (
+          <>
+            <Confirm
+              question="Delete the token? The trigger URL stops working."
+              action="Delete token"
+              onConfirm={() => void act(onDeleteToken)}
+            >
+              <Button variant="ghost" disabled={busy}>
+                <Trash2 /> Delete token
+              </Button>
+            </Confirm>
+            <Confirm
+              question="Make a new token? The old one stops working at once."
+              action="Regenerate"
+              onConfirm={() => void act(onNewToken)}
+            >
+              <Button variant="outline" disabled={busy}>
+                Regenerate
+              </Button>
+            </Confirm>
+          </>
+        ) : (
+          <Button disabled={busy} onClick={() => void act(onNewToken)}>
+            Generate token
+          </Button>
+        )}
+      </DialogFooter>
+    </div>
+  )
+}
+
+const menuItem =
+  "focus:bg-accent focus:text-accent-foreground flex cursor-default items-center rounded-sm px-2 py-1.5 text-sm outline-none select-none"
+
+// RoutineItem is one routine: its name, prompt and triggers, with its actions and its run history.
 export function RoutineItem({
   routine: r,
   when,
@@ -343,6 +466,8 @@ export function RoutineItem({
   onRun,
   onEdit,
   onDelete,
+  onNewToken,
+  onDeleteToken,
   onRead,
 }: {
   routine: Routine
@@ -352,11 +477,16 @@ export function RoutineItem({
   onRun: (text: string) => Promise<unknown>
   onEdit: () => void
   onDelete: () => void
+  onNewToken: () => Promise<string>
+  onDeleteToken: () => Promise<unknown>
   onRead: (r: Reading) => void
 }) {
   const words = scheduleInWords(r.schedule)
   const [running, setRunning] = useState(false)
   const [history, setHistory] = useState(false)
+  const [triggerUrl, setTriggerUrl] = useState(false)
+  const [token, setToken] = useState<string | null>(null)
+  const triggers = useId()
   return (
     <div className="rounded-md border p-2 text-sm">
       <div className="flex items-center gap-2">
@@ -364,18 +494,89 @@ export function RoutineItem({
         <Switch aria-label={`Enabled: ${r.name}`} checked={r.enabled} onCheckedChange={onEnabled} />
       </div>
       <p className="text-muted-foreground mt-1 text-xs">{r.prompt}</p>
-      <div className="mt-2 flex flex-wrap items-center gap-x-2 text-xs">
-        {!r.schedule ? (
-          <span>Runs only on Run now</span>
-        ) : words ? (
-          <span title={r.schedule}>{words}</span>
+      <div className="mt-2 flex flex-col gap-1 text-xs">
+        <div className="flex items-center gap-2">
+          <span id={triggers} className="text-muted-foreground">
+            Triggers
+          </span>
+          {!r.enabled && <span className="text-muted-foreground">· Paused</span>}
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <Button size="xs" variant="ghost" className="ml-auto" aria-label={`Add trigger: ${r.name}`}>
+                <Plus /> Add trigger <ChevronDown />
+              </Button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content
+                align="end"
+                sideOffset={4}
+                className="bg-popover text-popover-foreground z-50 min-w-36 rounded-md border p-1 shadow-md"
+              >
+                <DropdownMenu.Item className={menuItem} onSelect={onEdit}>
+                  Schedule
+                </DropdownMenu.Item>
+                <DropdownMenu.Item className={menuItem} onSelect={() => setTriggerUrl(true)}>
+                  Trigger URL
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
+        </div>
+        {r.schedule || r.triggerUrl ? (
+          <ul aria-labelledby={triggers} className="flex flex-col gap-1">
+            {r.schedule && (
+              <li className="flex flex-wrap items-center gap-x-2">
+                {words ? (
+                  <span title={r.schedule}>{words}</span>
+                ) : (
+                  <code className="bg-sidebar-foreground/5 shrink-0 rounded-sm px-1 whitespace-nowrap">
+                    {r.schedule}
+                  </code>
+                )}
+                {r.enabled && <span className="text-muted-foreground min-w-0">next {when(r.nextRunAt)}</span>}
+              </li>
+            )}
+            {r.triggerUrl && (
+              <li>
+                <Button
+                  size="xs"
+                  variant="link"
+                  className="h-auto p-0"
+                  aria-label={`Trigger URL: ${r.name}`}
+                  onClick={() => setTriggerUrl(true)}
+                >
+                  Trigger URL
+                </Button>
+              </li>
+            )}
+          </ul>
         ) : (
-          <code className="bg-sidebar-foreground/5 shrink-0 rounded-sm px-1 whitespace-nowrap">{r.schedule}</code>
-        )}
-        {(r.schedule || !r.enabled) && (
-          <span className="text-muted-foreground min-w-0">{r.enabled ? `next ${when(r.nextRunAt)}` : "Paused"}</span>
+          <span>Runs only on Run now</span>
         )}
       </div>
+      <Dialog
+        open={triggerUrl}
+        onOpenChange={(open) => {
+          setTriggerUrl(open)
+          if (!open) setToken(null)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Trigger URL: {r.name}</DialogTitle>
+            <DialogDescription className="sr-only">The routine's trigger URL and its token.</DialogDescription>
+          </DialogHeader>
+          <TriggerUrlPanel
+            routine={r}
+            token={token}
+            onNewToken={async () => setToken(await onNewToken())}
+            onDeleteToken={async () => {
+              await onDeleteToken()
+              setToken(null)
+            }}
+          />
+        </DialogContent>
+      </Dialog>
       <div className="mt-1 flex items-center justify-end gap-1">
         <Button
           size="xs"
@@ -693,6 +894,15 @@ function RoutinesTab({ bot, version, onRead }: { bot: Bot; version: number; onRe
             }}
             onEdit={() => setEditing(r.id)}
             onDelete={() => void act(() => api.deleteRoutine(r.id))}
+            onNewToken={async () => {
+              const { token } = await api.newRoutineToken(r.id)
+              reload()
+              return token
+            }}
+            onDeleteToken={async () => {
+              await api.deleteRoutineToken(r.id)
+              reload()
+            }}
             onRead={onRead}
           />
         ),

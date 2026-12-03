@@ -16,13 +16,14 @@ import (
 
 const keyRefusal = "{\"error\":\"This needs Handful's key.\"}\n"
 
-// writePatterns are the main listener's routes that write under /api/, but POST /api/key.
+// writePatterns are the main listener's routes that write under /api/, but POST /api/key and
+// the trigger URL, which takes a routine's token in place of the key.
 func writePatterns(s *server) []string {
 	var out []string
 	for _, p := range s.routes.patterns {
 		method, path, ok := strings.Cut(p, " ")
 		write := ok && method != http.MethodGet && method != http.MethodHead
-		if write && strings.HasPrefix(path, "/api/") && p != "POST "+keyPath {
+		if write && strings.HasPrefix(path, "/api/") && p != "POST "+keyPath && p != "POST "+firePattern {
 			out = append(out, p)
 		}
 	}

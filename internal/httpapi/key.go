@@ -15,6 +15,9 @@ const (
 	// keyCookieSeconds is 400 days, the longest a browser keeps a cookie.
 	keyCookieSeconds = 34_560_000
 	keyPath          = "/api/key"
+	// firePattern is the route that fires a routine's trigger URL. It carries the routine's token
+	// in place of Handful's key, and the key alone does not fire a routine.
+	firePattern = "/api/routines/{id}/fire"
 )
 
 // apiKey is the key the main listener checks, and the file that holds it, which the key page
@@ -45,10 +48,17 @@ func (k apiKey) carried(r *http.Request) bool {
 }
 
 // needsKey reports whether r is a write to the API, which needs the key. POST /api/key, which
-// hands a browser the key's cookie, is the one write without it.
+// hands a browser the key's cookie, and POST to firePattern are the writes without it.
 func needsKey(r *http.Request) bool {
 	write := r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions
-	return write && strings.HasPrefix(r.URL.Path, "/api/") && (r.Method != http.MethodPost || r.URL.Path != keyPath)
+	return write && strings.HasPrefix(r.URL.Path, "/api/") && (r.Method != http.MethodPost || (r.URL.Path != keyPath && !isFirePath(r.URL.Path)))
+}
+
+// isFirePath reports whether path matches firePattern, with an id of one path segment.
+func isFirePath(path string) bool {
+	rest, routine := strings.CutPrefix(path, "/api/routines/")
+	id, fire := strings.CutSuffix(rest, "/fire")
+	return routine && fire && id != "" && !strings.Contains(id, "/")
 }
 
 // saveKey checks a key that the user pasted on the key page and, when it is Handful's key, gives

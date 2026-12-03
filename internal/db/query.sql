@@ -233,6 +233,19 @@ SELECT l.* FROM routine_limits l JOIN routines r ON r.id = l.routine_id WHERE r.
 INSERT INTO routine_limits (routine_id, max_turns, max_budget_usd, allow_grants) VALUES (?, ?, ?, ?)
 ON CONFLICT (routine_id) DO UPDATE SET max_turns = excluded.max_turns, max_budget_usd = excluded.max_budget_usd, allow_grants = excluded.allow_grants;
 
+-- name: GetRoutineTokenHash :one
+SELECT token_hash FROM routine_tokens WHERE routine_id = ?;
+
+-- name: ListRoutineTokensOfBot :many
+SELECT t.routine_id FROM routine_tokens t JOIN routines r ON r.id = t.routine_id WHERE r.bot_id = ?;
+
+-- name: SetRoutineToken :exec
+INSERT INTO routine_tokens (routine_id, token_hash, created_at) VALUES (?, ?, ?)
+ON CONFLICT (routine_id) DO UPDATE SET token_hash = excluded.token_hash, created_at = excluded.created_at;
+
+-- name: DeleteRoutineToken :exec
+DELETE FROM routine_tokens WHERE routine_id = ?;
+
 -- name: GetTurnByNonce :one
 SELECT * FROM turns WHERE bot_id = ? AND client_nonce = ?;
 

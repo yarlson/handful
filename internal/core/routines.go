@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -36,6 +37,8 @@ type Routine struct {
 	CreatedAt int64  `json:"createdAt"`
 	// Limits bound each event run of the routine.
 	Limits RoutineLimits `json:"limits"`
+	// TriggerURL reports whether the routine has a trigger URL, a token that starts its event runs.
+	TriggerURL bool `json:"triggerUrl"`
 }
 
 // RoutinePatch changes a routine. A nil field keeps its value.
@@ -178,7 +181,11 @@ func getRoutine(ctx context.Context, q *db.Queries, id string) (Routine, error) 
 	if err != nil {
 		return Routine{}, err
 	}
-	return toRoutine(row, limits), nil
+	r := toRoutine(row, limits)
+	if r.TriggerURL, err = hasToken(ctx, q, id); err != nil {
+		return Routine{}, err
+	}
+	return r, nil
 }
 
 func (s *Service) ListRoutines(ctx context.Context, botID string) ([]Routine, error) {
@@ -194,13 +201,19 @@ func (s *Service) ListRoutines(ctx context.Context, botID string) ([]Routine, er
 	for _, l := range set {
 		limits[l.RoutineID] = toLimits(l)
 	}
+	tokens, err := s.q.ListRoutineTokensOfBot(ctx, botID)
+	if err != nil {
+		return nil, fmt.Errorf("list the trigger URLs of bot %s: %w", botID, err)
+	}
 	out := make([]Routine, 0, len(rows))
 	for _, r := range rows {
 		l, ok := limits[r.ID]
 		if !ok {
 			l = defaultLimits
 		}
-		out = append(out, toRoutine(r, l))
+		routine := toRoutine(r, l)
+		routine.TriggerURL = slices.Contains(tokens, r.ID)
+		out = append(out, routine)
 	}
 	return out, nil
 }
@@ -239,6 +252,7 @@ func (s *Service) UpdateRoutine(ctx context.Context, id string, p RoutinePatch, 
 		return Routine{}, err
 	}
 	updated := toRoutine(row, limits)
+	updated.TriggerURL = cur.TriggerURL
 	if changed := routineChanges(cur, updated); byBot == "" && len(changed) > 0 {
 		text := fmt.Sprintf("The user changed routine %q: %s.", cur.Name, strings.Join(changed, ", "))
 		if err := s.noticeRoutine(ctx, cur.BotID, "routine-updated", text); err != nil {

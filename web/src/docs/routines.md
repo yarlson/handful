@@ -158,7 +158,7 @@ A run that starts with text is an event run: Run now with text, a call of the tr
 
 To set the limits of event runs, click **Edit** on a saved routine. The **Limits** apply only to event runs. Scheduled runs and Run now without text have no limits.
 
-- **Stop a run after** N agent turns: on by default, at 100. Set 1 to 500, or turn it off. A run that reaches it ends as "stopped at the limit (100 agent turns)".
+- **Stop a run after** N agent turns: on by default, at 100. Set 1 to 500, or turn it off. A run that reaches it ends as “stopped at the limit (100 agent turns)”.
 - **Spending limit per run**: off by default. Set more than $0 and at most $1000. It is an estimate at list price: on a Claude subscription it is not what you pay, and one step can go past it. A run that reaches it ends as "stopped at the spending limit".
 - **Let event runs use the tools I always allow for this bot**: off by default.
 

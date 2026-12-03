@@ -531,8 +531,11 @@ func TestARateLimitHoldsThePollsUntilItEnds(t *testing.T) {
 	if got := len(f.gh.reads()); got != 0 {
 		t.Errorf("event reads during the limit = %d, want 0", got)
 	}
-	f.gh.with(func() { f.gh.limitUntil = time.Time{} })
 	f.wait(time.Second)
+	if got, want := f.only(t, f.routine.ID).State, "Not checked yet"; got != want {
+		t.Errorf("state when the limit ends = %q, want %q", got, want)
+	}
+	f.gh.with(func() { f.gh.limitUntil = time.Time{} })
 	f.poll(t)
 	if got := len(f.gh.reads()); got != 1 {
 		t.Errorf("event reads after the limit = %d, want 1", got)

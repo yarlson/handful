@@ -2,7 +2,7 @@ import type { ReactNode } from "react"
 import { cn } from "cn"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 
-export type SelectOption = { value: string; label: ReactNode }
+export type SelectOption = { value: string; label: ReactNode; disabled?: boolean }
 
 // EMPTY stands for an option whose value is "": the select keeps "" for "nothing chosen".
 const EMPTY = "\u0000empty"
@@ -58,7 +58,7 @@ export function OptionSelect({
       </SelectTrigger>
       <SelectContent>
         {options.map((o) => (
-          <SelectItem key={o.value} value={o.value === "" ? EMPTY : o.value}>
+          <SelectItem key={o.value} value={o.value === "" ? EMPTY : o.value} disabled={o.disabled}>
             {o.label}
           </SelectItem>
         ))}

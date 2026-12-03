@@ -1,6 +1,6 @@
 // The bridge between the Settings page and the main process:
-// window.handfulSettings. It restarts the server, chooses the Claude Code
-// program, opens or reveals the settings file, and shows the old app in the
+// window.handfulSettings. It restarts the server, chooses the program of an
+// engine, opens or reveals the settings file, and shows the old app in the
 // Finder. Electron and the launch agent come in as dependencies, so the tests
 // run without them.
 const path = require("node:path")
@@ -8,7 +8,22 @@ const { keyHeaders } = require("./app")
 
 // The methods of window.handfulSettings, in preload.js. Each one is the IPC
 // channel settings:<name>.
-const settingsMethods = ["restartServer", "chooseClaude", "openFile", "revealFile", "revealLog", "showYarGPTApp"]
+const settingsMethods = [
+  "restartServer",
+  "chooseProgram",
+  "chooseClaude",
+  "openFile",
+  "revealFile",
+  "revealLog",
+  "showYarGPTApp",
+]
+
+// The Choose dialog's title for each settings key that names a program.
+const programTitles = {
+  claude: "Choose the Claude Code program",
+  codexAcp: "Choose the Codex ACP adapter",
+  agy: "Choose the Antigravity program",
+}
 
 // The old app, which the move notice's button shows (S4): in /Applications,
 // or next to Handful.app. The first of oldAppPlaces that exists is shown.
@@ -101,9 +116,11 @@ function createSettingsBridge({ api, registerAgent, startServer, dialog, shell, 
     }
   }
 
-  async function chooseClaude() {
+  // chooseProgram picks the program of the settings key: the title names it.
+  async function chooseProgram(key) {
+    if (!Object.hasOwn(programTitles, key)) return null
     const result = await dialog.showOpenDialog({
-      title: "Choose the Claude Code program",
+      title: programTitles[key],
       buttonLabel: "Choose",
       // Claude Code installs itself in ~/.local/bin, a hidden folder.
       properties: ["openFile", "showHiddenFiles"],
@@ -137,17 +154,22 @@ function createSettingsBridge({ api, registerAgent, startServer, dialog, shell, 
     return true
   }
 
-  return { restartServer, chooseClaude, openFile, revealFile, revealLog, showYarGPTApp }
+  // chooseClaude is for the Settings page of an older server, which has no chooseProgram.
+  const chooseClaude = () => chooseProgram("claude")
+
+  return { restartServer, chooseProgram, chooseClaude, openFile, revealFile, revealLog, showYarGPTApp }
 }
 
 // registerSettingsIPC answers the settings:* channels for the trusted page
-// only: isTrusted(event) as for the updater. Only restartServer takes an
-// argument from the page.
+// only: isTrusted(event) as for the updater. Only restartServer and
+// chooseProgram take an argument from the page.
+const takesArgument = new Set(["restartServer", "chooseProgram"])
+
 function registerSettingsIPC(ipcMain, bridge, isTrusted) {
   for (const name of settingsMethods) {
     ipcMain.handle(`settings:${name}`, async (event, arg) => {
       if (!isTrusted(event)) throw new Error("not allowed")
-      return name === "restartServer" ? bridge.restartServer(arg) : bridge[name]()
+      return takesArgument.has(name) ? bridge[name](arg) : bridge[name]()
     })
   }
 }

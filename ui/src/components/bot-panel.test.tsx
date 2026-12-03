@@ -96,6 +96,29 @@ test("a bot's Instructions field says that they are the CLAUDE.md in its Claude 
   assert.notInclude(room, "aria-describedby")
 })
 
+test("a bot's settings show its engine above Model and effort, with the help line", () => {
+  const html = settings({ ...agent, engine: "codex" })
+  const engine = html.indexOf('for="bot-engine">Engine</label>')
+  assert.isAbove(engine, -1)
+  assert.isAbove(html.indexOf("Model and effort</legend>"), engine)
+  assert.match(html, /id="bot-engine"[^>]*aria-describedby="bot-engine-help"/)
+  assert.include(html, '<span data-slot="select-value" style="pointer-events:none">Codex</span>')
+  assert.include(
+    html,
+    '<p id="bot-engine-help" class="text-muted-foreground text-xs">Applies from the bot&#x27;s next turn, which starts a new session. The bot keeps its chat, memory, files and board work.</p>',
+  )
+})
+
+test("a bot with no engine from the server shows Claude Code", () => {
+  assert.include(settings(agent), '<span data-slot="select-value" style="pointer-events:none">Claude Code</span>')
+})
+
+test("a room's settings have no engine to pick", () => {
+  const room = settings({ ...agent, kind: "room", hue: undefined })
+  assert.notInclude(room, "Engine")
+  assert.notInclude(room, "new session")
+})
+
 test("a room's settings have no colour to pick", () => {
   assert.deepEqual(swatches(settings({ ...agent, kind: "room", hue: undefined })), [])
 })

@@ -17,11 +17,11 @@ import {
   ShieldQuestion,
 } from "lucide-react"
 import { BotHuesProvider, ChatIcon } from "@/components/bot-colors"
-import { api, isNotFound, type Bot, type Entry } from "@/lib/api"
+import { api, isNotFound, type Bot, type Engine, type Entry } from "@/lib/api"
 import { type Link, linkLabel } from "@/lib/connection"
 import { useHandful } from "@/lib/store"
 import { Chat } from "@/components/chat"
-import { BotPanel, useLoad } from "@/components/bot-panel"
+import { BotPanel, EngineField, useLoad } from "@/components/bot-panel"
 import { useNarrow, useWindowWidth } from "@/lib/narrow"
 import { BUILDER } from "@/lib/starts"
 import { MoveNotice } from "@/components/move-notice"
@@ -102,15 +102,17 @@ function NewBotDialog({
   const [instructions, setInstructions] = useState("")
   const [model, setModel] = useState("")
   const [effort, setEffort] = useState("")
+  const [engine, setEngine] = useState<Engine>("claude")
   const [error, setError] = useState<string | null>(null)
   const defaults = useDefaults()
   const create = async () => {
     try {
-      const bot = await api.createBot(name, instructions, { model, effort })
+      const bot = await api.createBot(name, instructions, { model, effort, engine })
       setName("")
       setInstructions("")
       setModel("")
       setEffort("")
+      setEngine("claude")
       setError(null)
       await onCreated(bot.id)
       onOpenChange(false)
@@ -124,7 +126,7 @@ function NewBotDialog({
         <DialogHeader>
           <DialogTitle>New bot</DialogTitle>
           <DialogDescription>
-            A bot has its own chat, memory and routines. It runs Claude Code on this computer.
+            A bot has its own chat, memory and routines. It runs Claude Code, Codex or Antigravity on this computer.
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-1.5">
@@ -141,8 +143,9 @@ function NewBotDialog({
             onChange={(e) => setInstructions(e.target.value)}
           />
         </div>
-        <Disclosure className="text-sm" label="Model and effort (optional)">
+        <Disclosure className="text-sm" label="Engine, model and effort (optional)">
           <div className="mt-3 flex flex-col gap-3">
+            <EngineField id="new" engine={engine} onEngine={setEngine} />
             <ModelEffortFields
               id="new"
               model={model}

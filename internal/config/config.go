@@ -21,6 +21,8 @@ import (
 // The settings' defaults: the values that apply when the file lacks a key.
 const (
 	DefaultClaude         = "claude"
+	DefaultCodexAcp       = "codex-acp"
+	DefaultAgy            = "agy"
 	DefaultIdleCompaction = true
 	DefaultMaxParallel    = 3
 	DefaultAutoCheck      = true
@@ -36,22 +38,22 @@ const (
 )
 
 const (
-	maxFileBytes = 64 << 10
-	maxClaudeLen = 1024
+	maxFileBytes  = 64 << 10
+	maxProgramLen = 1024
 )
 
 // Keys are the settings, in the order of the Settings page and the file.
 var Keys = []string{
-	"model", "effort", "helperModel", "maxParallel", "claude", "idleCompaction", "updates.autoCheck", "updates.drainMinutes", "updateCheck",
+	"model", "effort", "helperModel", "maxParallel", "claude", "codexAcp", "agy", "idleCompaction", "updates.autoCheck", "updates.drainMinutes", "updateCheck",
 	"phone.enabled", "phone.addr", "phone.hosts", "phone.proxy", "phone.cloudflare.teamDomain", "phone.cloudflare.aud",
 }
 
 // flags names the command-line flag that overrides a key.
-var flags = map[string]string{"model": "model", "effort": "effort", "helperModel": "helper-model", "maxParallel": "max-parallel", "claude": "claude"}
+var flags = map[string]string{"model": "model", "effort": "effort", "helperModel": "helper-model", "maxParallel": "max-parallel", "claude": "claude", "codexAcp": "codex-acp", "agy": "agy"}
 
 // restart holds the keys that apply only when the server starts again.
 var restart = map[string]bool{
-	"model": true, "effort": true, "helperModel": true, "maxParallel": true, "claude": true, "updateCheck": true,
+	"model": true, "effort": true, "helperModel": true, "maxParallel": true, "claude": true, "codexAcp": true, "agy": true, "updateCheck": true,
 	"phone.enabled": true, "phone.addr": true, "phone.hosts": true, "phone.proxy": true, "phone.cloudflare.teamDomain": true, "phone.cloudflare.aud": true,
 }
 
@@ -63,6 +65,8 @@ type File struct {
 	HelperModel    *string  `json:"helperModel,omitempty"`
 	MaxParallel    *int     `json:"maxParallel,omitempty"`
 	Claude         *string  `json:"claude,omitempty"`
+	CodexAcp       *string  `json:"codexAcp,omitempty"`
+	Agy            *string  `json:"agy,omitempty"`
 	IdleCompaction *bool    `json:"idleCompaction,omitempty"`
 	Updates        *Updates `json:"updates,omitempty"`
 	UpdateCheck    *bool    `json:"updateCheck,omitempty"`
@@ -93,7 +97,7 @@ func NeedsRestart(key string) bool { return restart[key] }
 // Default returns the value of key when the file does not set it.
 func Default(key string) any {
 	values := map[string]any{
-		"model": "", "effort": "", "helperModel": core.DefaultHelperModel, "maxParallel": DefaultMaxParallel, "claude": DefaultClaude,
+		"model": "", "effort": "", "helperModel": core.DefaultHelperModel, "maxParallel": DefaultMaxParallel, "claude": DefaultClaude, "codexAcp": DefaultCodexAcp, "agy": DefaultAgy,
 		"idleCompaction": DefaultIdleCompaction, "updates.autoCheck": DefaultAutoCheck, "updates.drainMinutes": DefaultDrainMinutes, "updateCheck": DefaultUpdateCheck,
 		"phone.enabled": false, "phone.addr": DefaultPhoneAddr, "phone.hosts": []string{}, "phone.proxy": ProxyCloudflare,
 		"phone.cloudflare.teamDomain": "", "phone.cloudflare.aud": "",
@@ -155,6 +159,8 @@ func (f File) Get(key string) (any, bool) {
 		"helperModel":          f.helperModel,
 		"maxParallel":          func() (any, bool) { return deref(f.MaxParallel) },
 		"claude":               func() (any, bool) { return deref(f.Claude) },
+		"codexAcp":             func() (any, bool) { return deref(f.CodexAcp) },
+		"agy":                  func() (any, bool) { return deref(f.Agy) },
 		"idleCompaction":       func() (any, bool) { return deref(f.IdleCompaction) },
 		"updates.autoCheck":    func() (any, bool) { return deref(u.AutoCheck) },
 		"updates.drainMinutes": func() (any, bool) { return deref(u.DrainMinutes) },
@@ -184,6 +190,8 @@ func (f *File) Set(key string, raw json.RawMessage) error {
 		"helperModel":          f.setHelperModel,
 		"maxParallel":          func(r json.RawMessage) error { return setInt(&f.MaxParallel, key, r, checkMaxParallel) },
 		"claude":               func(r json.RawMessage) error { return setString(&f.Claude, key, r, textRules[key]) },
+		"codexAcp":             func(r json.RawMessage) error { return setString(&f.CodexAcp, key, r, textRules[key]) },
+		"agy":                  func(r json.RawMessage) error { return setString(&f.Agy, key, r, textRules[key]) },
 		"idleCompaction":       func(r json.RawMessage) error { return setBool(&f.IdleCompaction, key, r) },
 		"updates.autoCheck":    func(r json.RawMessage) error { return setBool(&f.updates().AutoCheck, key, r) },
 		"updates.drainMinutes": func(r json.RawMessage) error { return setInt(&f.updates().DrainMinutes, key, r, checkDrainMinutes) },
@@ -205,7 +213,8 @@ func (f *File) Set(key string, raw json.RawMessage) error {
 
 // textRules check and normalize the text keys.
 var textRules = map[string]func(string) (string, error){
-	"model": core.NormalizeModel, "effort": core.NormalizeEffort, "helperModel": core.NormalizeHelperModel, "claude": checkClaude,
+	"model": core.NormalizeModel, "effort": core.NormalizeEffort, "helperModel": core.NormalizeHelperModel,
+	"claude": checkProgram("claude", "Claude Code program"), "codexAcp": checkProgram("codexAcp", "Codex ACP adapter"), "agy": checkProgram("agy", "Antigravity program"),
 }
 
 // CheckText reports, as a *KeyError, whether the text key accepts value by
@@ -320,13 +329,16 @@ func checkDrainMinutes(n int) error {
 	return nil
 }
 
-// checkClaude checks the Claude Code program. It returns the value as given,
-// since it may be a path whose spaces matter.
-func checkClaude(s string) (string, error) {
-	if s == "" || utf8.RuneCountInString(s) > maxClaudeLen || strings.ContainsRune(s, 0) {
-		return "", &KeyError{Key: "claude", Message: fmt.Sprintf("The Claude Code program must be 1 to %d characters, with no NUL character.", maxClaudeLen)}
+// checkProgram returns the check of the program setting key, whose label
+// the error names. The check returns the value as given, since it may be a
+// path whose spaces matter.
+func checkProgram(key, label string) func(string) (string, error) {
+	return func(s string) (string, error) {
+		if s == "" || utf8.RuneCountInString(s) > maxProgramLen || strings.ContainsRune(s, 0) {
+			return "", &KeyError{Key: key, Message: fmt.Sprintf("The %s must be 1 to %d characters, with no NUL character.", label, maxProgramLen)}
+		}
+		return s, nil
 	}
-	return s, nil
 }
 
 // Write stores f at path atomically: a temporary file in the same folder,

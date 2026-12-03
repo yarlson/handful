@@ -14,6 +14,8 @@ import (
 // settings are the server settings that <data>/config.json can set.
 type settings struct {
 	Claude      string
+	CodexAcp    string
+	Agy         string
 	Model       string
 	Effort      string
 	HelperModel string
@@ -40,6 +42,8 @@ func applyConfigFile(path string, set map[string]bool, s *settings) error {
 		return err
 	}
 	fromFile(&s.Claude, file.Claude, set["claude"])
+	fromFile(&s.CodexAcp, file.CodexAcp, set["codex-acp"])
+	fromFile(&s.Agy, file.Agy, set["agy"])
 	fromFile(&s.Model, file.Model, set["model"])
 	fromFile(&s.Effort, file.Effort, set["effort"])
 	fromFile(&s.HelperModel, file.HelperModel, set["helper-model"])

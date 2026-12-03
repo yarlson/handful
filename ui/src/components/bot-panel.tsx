@@ -4,6 +4,7 @@ import { ChevronDown, History, Pencil, Play, Plus, Trash2, X } from "lucide-reac
 import {
   api,
   type Bot,
+  type Engine,
   type GitHubCategory,
   type GitHubFilter,
   type GitHubTrigger,
@@ -71,6 +72,7 @@ import {
   type RoutineField,
 } from "@/lib/routines"
 import { runDuration } from "@/lib/runs"
+import { engineHints, engineOptions } from "@/lib/engines"
 import {
   ACTIONS,
   CATEGORIES,
@@ -1508,6 +1510,35 @@ function TeamFields({
   )
 }
 
+// EngineField is the Engine select of a bot. It asks the server which programs it finds each
+// time it mounts, so that a program installed meanwhile shows after the tab or dialog reopens.
+export function EngineField({ id, engine, onEngine }: { id: string; engine: Engine; onEngine: (e: Engine) => void }) {
+  const programs = useLoad(api.engines, "engines")
+  const hints = engineHints(programs.data)
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label htmlFor={`${id}-engine`}>Engine</Label>
+      <OptionSelect
+        id={`${id}-engine`}
+        value={engine}
+        options={engineOptions(programs.data)}
+        onChange={(e) => onEngine(e as Engine)}
+        describedBy={`${id}-engine-help`}
+      />
+      {hints.map((hint) => (
+        <p key={hint} className="text-muted-foreground text-xs">
+          {hint}
+        </p>
+      ))}
+      {programs.error && <p className="text-destructive text-xs">{programs.error}</p>}
+      <p id={`${id}-engine-help`} className="text-muted-foreground text-xs">
+        Applies from the bot's next turn, which starts a new session. The bot keeps its chat, memory, files and board
+        work.
+      </p>
+    </div>
+  )
+}
+
 // ContextNote is the line about the bot's context and its last turn; nothing before a turn is
 // recorded.
 export function ContextNote({ usage }: { usage: Usage | null | undefined }) {
@@ -1671,6 +1702,7 @@ export function SettingsTab({ bot, version, onDeleted }: { bot: Bot; version: nu
           </p>
         )}
       </div>
+      {!isRoom && <EngineField id="bot" engine={draft.engine} onEngine={(engine) => edit({ engine })} />}
       {!isRoom && (
         <fieldset className="flex flex-col gap-3">
           <legend className="mb-1 text-sm font-medium">Model and effort</legend>

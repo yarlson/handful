@@ -142,6 +142,8 @@ func parseFlags(args []string) (options, error) {
 	fs.StringVar(&o.addr, "addr", "127.0.0.1:7777", "loopback address to listen on")
 	fs.StringVar(&o.dataDir, "data", filepath.Join(home, ".handful"), "directory for the database, bot workspaces and skills; without it, a start moves YarGPT's ~/.yargpt here")
 	fs.StringVar(&o.Claude, "claude", config.DefaultClaude, "path to the Claude Code CLI")
+	fs.StringVar(&o.CodexAcp, "codex-acp", config.DefaultCodexAcp, "path to the Codex ACP adapter (codex-acp), for bots on Codex")
+	fs.StringVar(&o.Agy, "agy", config.DefaultAgy, "path to the Antigravity CLI (agy), for bots on Antigravity")
 	fs.StringVar(&o.Model, "model", "", "model alias for every bot (default: Claude Code's default)")
 	fs.StringVar(&o.Effort, "effort", "", "reasoning effort for every bot: low, medium, high, xhigh or max (default: the model's own)")
 	fs.StringVar(&o.HelperModel, "helper-model", "", "model of the bots' executor helper: an alias, a model ID, or inherit for the bot's model and effort (default: sonnet)")

@@ -34,12 +34,14 @@ contextBridge.exposeInMainWorld("handfulUpdater", updater)
 
 // The methods of settingsMethods in settings-bridge.js.
 //   restartServer("now" | "idle") -> {ok: true} | {ok: false, error}
-//   chooseClaude() -> the chosen program's path, or null
+//   chooseProgram("claude" | "codexAcp" | "agy") -> the chosen program's path, or null
+//   chooseClaude() is chooseProgram("claude"), for an older server's page
 //   openFile() opens config.json in the default editor
 //   revealFile() shows config.json in the Finder, revealLog() the server log
 //   showYarGPTApp() shows the old app in the Finder -> whether it found one
 contextBridge.exposeInMainWorld("handfulSettings", {
   restartServer: (when) => ipcRenderer.invoke("settings:restartServer", when),
+  chooseProgram: (key) => ipcRenderer.invoke("settings:chooseProgram", key),
   chooseClaude: () => ipcRenderer.invoke("settings:chooseClaude"),
   openFile: () => ipcRenderer.invoke("settings:openFile"),
   revealFile: () => ipcRenderer.invoke("settings:revealFile"),

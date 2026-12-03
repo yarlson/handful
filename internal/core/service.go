@@ -61,6 +61,7 @@ type Bot struct {
 	Effort          string   `json:"effort"`         // the bot's own effort; "" inherits
 	Hue             string   `json:"hue,omitempty"`  // a bot's colour, a name from the hues table; rooms and teams have none
 	ClaudeSessionID string   `json:"-"`
+	Engine          string   `json:"engine,omitempty"`
 	Members         []Member `json:"members,omitempty"`
 	Team            *Team    `json:"team,omitempty"`          // set for a room that is a team
 	Attention       string   `json:"attention,omitempty"`     // set by ListBots: AttentionApproval or AttentionQuestion
@@ -293,17 +294,20 @@ func validateProfile(name, instructions, kind string) (string, string, error) {
 
 // CreateBot stores a new bot, prepares its workspace and queues its first-run turn.
 func (s *Service) CreateBot(ctx context.Context, name, instructions string) (Bot, error) {
-	return s.CreateBotWithModel(ctx, name, instructions, "", "")
+	return s.CreateBotWithSettings(ctx, name, instructions, "", "", "")
 }
 
-// CreateBotWithModel creates a bot as CreateBot does, with its own model and
-// effort; "" inherits.
-func (s *Service) CreateBotWithModel(ctx context.Context, name, instructions, model, effort string) (Bot, error) {
+// CreateBotWithSettings creates a bot as CreateBot does, with its own model
+// and effort, where "" inherits, and its engine, where "" is Claude Code.
+func (s *Service) CreateBotWithSettings(ctx context.Context, name, instructions, model, effort, engine string) (Bot, error) {
 	name, instructions, err := validateProfile(name, instructions, kindAgentBot)
 	if err != nil {
 		return Bot{}, err
 	}
 	if model, effort, err = validModelEffort(model, effort); err != nil {
+		return Bot{}, err
+	}
+	if engine, err = validEngine(engine); err != nil {
 		return Bot{}, err
 	}
 	id := uuid.NewString()
@@ -316,8 +320,11 @@ func (s *Service) CreateBotWithModel(ctx context.Context, name, instructions, mo
 	now := s.nowMs()
 	var bot Bot
 	err = s.inTx(ctx, func(q *db.Queries) error {
-		bot, err = insertAgentBot(ctx, q, db.CreateBotParams{ID: id, Name: name, Instructions: instructions, Model: model, Effort: effort, CreatedAt: now, UpdatedAt: now})
-		return err
+		if bot, err = insertAgentBot(ctx, q, db.CreateBotParams{ID: id, Name: name, Instructions: instructions, Model: model, Effort: effort, CreatedAt: now, UpdatedAt: now}); err != nil {
+			return err
+		}
+		bot.Engine = engine
+		return s.storeEngine(ctx, q, id, EngineClaude, engine)
 	})
 	if err != nil {
 		return Bot{}, err
@@ -340,7 +347,7 @@ func insertAgentBot(ctx context.Context, q *db.Queries, p db.CreateBotParams) (B
 		return Bot{}, fmt.Errorf("create bot %q: %w", p.Name, err)
 	}
 	bot := toBot(row)
-	bot.Instructions = instructions
+	bot.Instructions, bot.Engine = instructions, EngineClaude
 	if bot.Hue, err = q.AssignLeastUsedHue(ctx, p.ID); err != nil {
 		return Bot{}, fmt.Errorf("give bot %q a colour: %w", p.Name, err)
 	}
@@ -403,6 +410,10 @@ func (s *Service) ListBots(ctx context.Context) ([]Bot, error) {
 	for _, h := range hues {
 		hueOf[h.BotID] = h.Hue
 	}
+	engineOf, err := s.engines(ctx)
+	if err != nil {
+		return nil, err
+	}
 	bots := make([]Bot, 0, len(rows))
 	for _, r := range rows {
 		b := toBot(r)
@@ -411,7 +422,7 @@ func (s *Service) ListBots(ctx context.Context) ([]Bot, error) {
 			b.Team = toTeam(row, reviewerOf[b.ID], b.Members)
 		}
 		b.Attention, b.OpenQuestions, b.IncomingHandoffs = attention[b.ID], open[b.ID], incoming[b.ID]
-		b.Hue = hueOf[b.ID]
+		b.Hue, b.Engine = hueOf[b.ID], engineOf[b.ID]
 		if b.Instructions, err = s.instructionsOf(b); err != nil {
 			return nil, err
 		}
@@ -465,7 +476,10 @@ func (s *Service) GetBot(ctx context.Context, id string) (Bot, error) {
 		if b.Instructions, err = s.instructionsOf(b); err != nil {
 			return Bot{}, err
 		}
-		b.Hue, err = s.hueOf(ctx, id)
+		if b.Hue, err = s.hueOf(ctx, id); err != nil {
+			return Bot{}, err
+		}
+		b.Engine, err = s.engineOf(ctx, id)
 		return b, err
 	}
 	if b.Members, err = s.memberList(ctx, id); err != nil {
@@ -497,7 +511,7 @@ func (s *Service) UpdateBot(ctx context.Context, id string, name, instructions *
 // BotPatch changes what the user sets on a bot. A nil field keeps its value;
 // an empty model or effort inherits.
 type BotPatch struct {
-	Name, Instructions, Model, Effort, Hue *string
+	Name, Instructions, Model, Effort, Hue, Engine *string
 }
 
 // UpdateBotSettings changes a bot's profile, model and effort, all or none.
@@ -507,11 +521,10 @@ func (s *Service) UpdateBotSettings(ctx context.Context, id string, p BotPatch) 
 	if err != nil {
 		return Bot{}, err
 	}
-	if bot.IsRoom() && (p.Model != nil || p.Effort != nil) {
-		return Bot{}, invalid("Rooms have no model; set it on the bot.")
-	}
-	if bot.IsRoom() && p.Hue != nil {
-		return Bot{}, invalid("Rooms and teams have no colour to choose; set it on a bot.")
+	if bot.IsRoom() {
+		if err := p.roomError(); err != nil {
+			return Bot{}, err
+		}
 	}
 	next, err := p.apply(bot)
 	if err != nil {
@@ -522,6 +535,9 @@ func (s *Service) UpdateBotSettings(ctx context.Context, id string, p BotPatch) 
 		var err error
 		if row, err = q.UpdateBotProfile(ctx, db.UpdateBotProfileParams{Name: next.Name, Instructions: next.Instructions, Model: next.Model, Effort: next.Effort, UpdatedAt: s.nowMs(), ID: id}); err != nil {
 			return fmt.Errorf("update bot %s: %w", id, err)
+		}
+		if err := s.storeEngine(ctx, q, id, bot.Engine, next.Engine); err != nil {
+			return err
 		}
 		return s.storeHueAndInstructions(ctx, q, bot, next)
 	})
@@ -539,7 +555,7 @@ func (s *Service) UpdateBotSettings(ctx context.Context, id string, p BotPatch) 
 	}
 	s.hub.Publish(Event{Type: "bots"})
 	saved := toBot(row)
-	saved.Instructions, saved.Hue = next.Instructions, next.Hue
+	saved.Instructions, saved.Hue, saved.Engine = next.Instructions, next.Hue, next.Engine
 	return saved, nil
 }
 
@@ -574,6 +590,20 @@ func storeHue(ctx context.Context, q *db.Queries, id, old, hue string) error {
 	return nil
 }
 
+// roomError is why a room can't take the patch, or nil: a room has a name and a purpose only.
+func (p BotPatch) roomError() error {
+	if p.Model != nil || p.Effort != nil {
+		return invalid("Rooms have no model; set it on the bot.")
+	}
+	if p.Hue != nil {
+		return invalid("Rooms and teams have no colour to choose; set it on a bot.")
+	}
+	if p.Engine != nil {
+		return invalid("Rooms and teams have no engine; set it on a bot.")
+	}
+	return nil
+}
+
 // apply returns bot with the patch's fields, checked and normalized. Only
 // new instructions are checked: a bot's file may hold any text written by hand.
 func (p BotPatch) apply(bot Bot) (Bot, error) {
@@ -593,7 +623,10 @@ func (p BotPatch) apply(bot Bot) (Bot, error) {
 	if bot.Model, bot.Effort, err = validModelEffort(bot.Model, bot.Effort); err != nil {
 		return Bot{}, err
 	}
-	return bot, nil
+	if p.Engine != nil {
+		bot.Engine, err = validEngine(*p.Engine)
+	}
+	return bot, err
 }
 
 // DeleteBot removes a bot, its agent memory and its workspace directory, or

@@ -1076,3 +1076,22 @@ SELECT * FROM bot_hues;
 
 -- name: HueExists :one
 SELECT EXISTS (SELECT 1 FROM hues WHERE name = ?);
+
+-- name: SetBotEngine :exec
+INSERT INTO bot_engines (bot_id, engine) VALUES (?, ?)
+ON CONFLICT (bot_id) DO UPDATE SET engine = excluded.engine;
+
+-- name: GetBotEngine :one
+SELECT engine FROM bot_engines WHERE bot_id = ?;
+
+-- name: ListBotEngines :many
+-- The engine of every bot, Claude Code where none is stored. Rooms have none.
+SELECT b.id AS bot_id, CAST(COALESCE(e.engine, 'claude') AS TEXT) AS engine
+FROM bots b LEFT JOIN bot_engines e ON e.bot_id = b.id
+WHERE b.kind = 'agent';
+
+-- name: ClearBotRoomSessions :exec
+UPDATE room_members SET claude_session_id = '' WHERE bot_id = ?;
+
+-- name: DeleteBotStepSessions :exec
+DELETE FROM step_sessions WHERE bot_id = ?;

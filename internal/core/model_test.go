@@ -176,14 +176,14 @@ func TestServiceKeepsTheDefaultsItIsGiven(t *testing.T) {
 func TestBotsAndTeamsStoreModelAndEffortAndRejectBadValuesWithoutSaving(t *testing.T) {
 	ctx := context.Background()
 	svc := newTestService(t)
-	ana, err := svc.CreateBotWithModel(ctx, "Ana", "", " Opus ", "MAX")
+	ana, err := svc.CreateBotWithSettings(ctx, "Ana", "", " Opus ", "MAX", "")
 	if err != nil || ana.Model != "opus" || ana.Effort != "max" {
 		t.Fatalf("create = %+v, %v; want opus and max", ana, err)
 	}
-	if _, err := svc.CreateBotWithModel(ctx, "Bad", "", "-x", ""); !errors.Is(err, ErrInvalid) {
+	if _, err := svc.CreateBotWithSettings(ctx, "Bad", "", "-x", "", ""); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("create with a bad model: err = %v", err)
 	}
-	if _, err := svc.CreateBotWithModel(ctx, "Bad", "", "", "huge"); !errors.Is(err, ErrInvalid) {
+	if _, err := svc.CreateBotWithSettings(ctx, "Bad", "", "", "huge", ""); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("create with a bad effort: err = %v", err)
 	}
 	bots, _ := svc.ListBots(ctx)

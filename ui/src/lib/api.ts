@@ -28,6 +28,12 @@ export type TeamSettings = {
   dailyBudget?: number // turns the team may start in a day; 0 is no limit
 }
 
+// The program a bot runs its turns on; rooms and teams have none.
+export type Engine = "claude" | "codex" | "antigravity"
+
+// Engines says, for each engine but Claude Code, whether the server finds its program.
+export type Engines = Record<Exclude<Engine, "claude">, { installed: boolean }>
+
 export type Bot = {
   id: string
   kind: "agent" | "room"
@@ -40,6 +46,7 @@ export type Bot = {
   effort?: string // "" inherits
   role?: string // "builder" for Builder; absent on other bots and rooms
   hue?: string // a bot's colour, one of hues in bot-color.ts; absent on rooms, teams and older servers
+  engine?: Engine // absent on rooms, teams and older servers, where every bot runs on Claude Code
   effective?: Effective // its values in its direct chat; absent on rooms
   configDir?: string // a bot's own Claude Code folder; absent on rooms and older servers
   openQuestions?: number
@@ -493,8 +500,9 @@ export const api = {
   // Cancels a waiting settings restart; the updater's own wait stays.
   cancelRestart: () => request<unknown>("DELETE", "/api/restart"),
   reorderBots: (ids: string[]) => request<void>("PUT", "/api/bots/order", { ids }),
-  createBot: (name: string, instructions: string, values: { model?: string; effort?: string } = {}) =>
+  createBot: (name: string, instructions: string, values: { model?: string; effort?: string; engine?: Engine } = {}) =>
     request<Bot>("POST", "/api/bots", { name, instructions, ...values }),
+  engines: () => request<Engines>("GET", "/api/engines"),
   defaults: () => request<Defaults>("GET", "/api/defaults"),
   createRoom: (name: string, instructions: string, memberIds: string[]) =>
     request<Bot>("POST", "/api/rooms", { name, instructions, memberIds }),
@@ -533,7 +541,7 @@ export const api = {
   waitForBudget: (teamId: string) => request<Budget>("POST", `/api/teams/${teamId}/budget/wait`, {}),
   updateBot: (
     id: string,
-    patch: { name?: string; instructions?: string; model?: string; effort?: string; hue?: string },
+    patch: { name?: string; instructions?: string; model?: string; effort?: string; hue?: string; engine?: Engine },
   ) => request<Bot>("PATCH", `/api/bots/${id}`, patch),
   deleteBot: (id: string) => request<void>("DELETE", `/api/bots/${id}`),
   entries: (id: string, afterRev: number) =>

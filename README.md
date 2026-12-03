@@ -19,7 +19,7 @@ You need macOS or Linux, and the Claude Code CLI, version 2.1.319 or later. Sign
 1. Download `Handful-universal-mac.zip` from the [latest release](https://github.com/yarlson/handful/releases/latest), unzip it, and move `Handful.app` to `/Applications`.
 2. Open the app. If macOS asks, turn on Handful in System Settings › General › Login Items & Extensions.
 
-The app runs on Apple silicon and Intel Macs. It keeps the server running in the background from login on, and it has an icon in the menu bar. It downloads a new version by itself, and installs it only when you say so. [More about the Mac app](docs/mac-app.md).
+The app runs on Apple silicon and Intel Macs, and keeps the server running from login on. [More about the Mac app](https://handful.dev/docs/mac-app/).
 
 ### From source
 
@@ -41,17 +41,11 @@ Then open <http://127.0.0.1:7777>.
 2. **Talk to a bot.** Write a message and send it. While the bot works, the chat shows each tool that it uses. Then the bot answers. You can send images and videos, and so can the bot.
 3. **Answer when a bot asks.** A bot reads files and searches the web without asking. Before it runs a command, changes a file or calls a connector tool, it shows an approval card: **Allow once**, **Always allow** for that tool, or **Deny**.
 
-To make a bot by hand, click **+** next to **Bots**. Give it a name and instructions, for example "Research assistant. Keep answers short."
+[First steps](https://handful.dev/docs/first-steps/) has the first ten minutes in full, and how to make a bot by hand.
 
 ## What a bot keeps
 
-- **Memory.** Bots remember facts across conversations. They save facts on their own, and you can add yours under **Memory** in the bot panel. A fact with **Always in mind** is in front of the bot on every turn. The other facts go to a journal, which the bot searches when it needs to.
-- **Routines.** Ask for anything that repeats, for example "every weekday at 8:10, brief me on my calendar". The bot saves the prompt and the schedule, in your local time. Pause, run or delete a routine in the **Routines** tab.
-- **Skills.** A skill is a saved procedure that every bot can use. When you finish a process that you will repeat, a bot can save it as a skill. Run it with `/<skill> <request>`.
-- **Artifacts.** Bots save documents for each other: plans, tasks, issues, reviews, reports and notes. All of your bots can read them.
-- **A folder.** Each bot works in its own folder, `~/.handful/bots/<bot id>`.
-
-[More about bots](docs/bots.md): Builder's limits, file sizes, chat commands, and who can change what.
+Each bot keeps its memory, routines, skills, artifacts and a folder of its own, `~/.handful/bots/<bot id>`. [More about bots](https://handful.dev/docs/bots/): [memory](https://handful.dev/docs/bots/#memory), [routines](https://handful.dev/docs/bots/#routines), [skills](https://handful.dev/docs/bots/#skills) and [artifacts](https://handful.dev/docs/bots/#artifacts).
 
 ## Rooms
 
@@ -86,25 +80,15 @@ You do not have to watch a team:
 - A team can have a budget of turns per day. At the limit, it pauses until midnight or until you raise the limit.
 - **Across teams** has one list, **Needs you**: results to approve, decisions that a lead missed, and budgets that ran out.
 
-Teams can also send tasks to each other. [More about teams](docs/teams.md).
+Teams can also send tasks to each other. [More about teams](https://handful.dev/docs/teams/).
 
 ## Make it yours
 
-- **Rules for every bot.** Put them in `~/.handful/AGENTS.md` or `~/.handful/CLAUDE.md`. A bot's own instructions win over this file.
-- **Connectors.** A connector gives bots the tools of an external MCP server, such as Slack or a wiki. See [Connectors](docs/connectors.md).
-- **Model and effort.** Set them for one bot, for a team's members, or for every bot.
-- **Settings.** Click the gear at the bottom of the sidebar.
-
-[Configuration](docs/configuration.md) has the flags, `config.json`, the data folder, the rules for model and effort, and phone access.
+Rules for every bot, [connectors](https://handful.dev/docs/connectors/) to external MCP servers, model and effort, and settings: see [Configuration](https://handful.dev/docs/configuration/). It has the [flags](https://handful.dev/docs/configuration/#flags), `config.json`, the [data folder](https://handful.dev/docs/configuration/#the-data-folder) and the rules for [model and effort](https://handful.dev/docs/configuration/#model-and-effort).
 
 ## Good to know
 
-- You install Claude Code and sign in to it yourself. Handful starts it on your machine for each turn.
-- Your own Claude Code settings, hooks and MCP servers, and the `CLAUDE.md` files in your home folder and `~/.claude`, do not reach the bots. Use `~/.handful/AGENTS.md` and connectors instead.
-- When a turn reaches your Claude usage limit, Handful starts no new turns until the limit resets. A banner shows when work resumes. Turns that already run go on, and the turn that hit the limit runs again after the reset.
-- After a restart, turns that were running are marked interrupted, open approval cards expire, and background tasks are gone.
-- Handful keeps all its data in `~/.handful`.
-- The UI follows the light or dark mode of your system.
+You install Claude Code and sign in to it yourself, and your own Claude Code settings do not reach the bots. After a restart, turns that were running are marked interrupted. Handful keeps all its data in `~/.handful`. [First steps](https://handful.dev/docs/first-steps/#good-to-know) lists these and the usage-limit rules.
 
 ## Security
 
@@ -114,7 +98,7 @@ Handful has no login. It is safe only on a computer that one person uses, and on
 - It rejects requests whose `Host` is not loopback, to block DNS rebinding.
 - It rejects requests from another web origin, to block cross-site request forgery.
 - It rejects API POST requests whose body is not JSON.
-- Every change through the API needs Handful's key, from the file `~/.handful/ui-key`. Without it, the request gets 401. Handful.app gives its window the key itself. A browser on the computer asks for it once: run `cat ~/.handful/ui-key` and paste the key. A script sends it as the `X-Handful-Key` header. Reads need no key. [Handful's key](docs/configuration.md#handfuls-key) says how to rotate it.
+- Every change through the API needs Handful's key, from the file `~/.handful/ui-key`. Without it, the request gets 401. Reads need no key. [Handful's key](https://handful.dev/docs/configuration/#handfuls-key) says how to enter it, how a script sends it and how to rotate it.
 
 The key stops only code that doesn't know about it, such as a plain request that a prompt slipped into a bot's command. Bots run as your user, so a bot can read the key file, and so can any script that an approved command runs, without showing on any card. An approved command can also change Handful's database directly.
 
@@ -124,7 +108,7 @@ Bots are not isolated from each other. Reading files needs no approval and has n
 
 A team keeps its members' work focused on the team, but it is not a security boundary: a member can still read any file, including other teams' folders.
 
-Phone access is off by default. Turned on in **Settings › Phones**, it opens a second loopback address for a proxy on this computer, and every request needs a paired phone. A phone is paired for one of three scopes: **View**, **Chat**, or **Chat and approve once**. A phone never chooses Always allow. A phone paired for Chat can message your bots, and a bot can then use any tool you have already always-allowed for it, with no approval card. With a Cloudflare Tunnel, Cloudflare sees your chats and approvals. [Phone access](docs/configuration.md#phone-access) has the keys and the limits.
+Phone access is off by default. Turned on in **Settings › Phones**, it opens a second loopback address for a proxy on this computer, and every request needs a paired phone. A phone is paired for one of three scopes: **View**, **Chat**, or **Chat and approve once**. A phone never chooses Always allow. A phone paired for Chat can message your bots, and a bot can then use any tool you have already always-allowed for it, with no approval card. With a Cloudflare Tunnel, Cloudflare sees your chats and approvals. [Phone access](https://handful.dev/docs/phone/) has the keys and the limits.
 
 ## Not built yet
 

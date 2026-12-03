@@ -3,6 +3,7 @@ export const pages = [
 	{ slug: "first-steps", title: "First steps", description: "Install Handful, start Builder, make a first bot or team, and learn what an approval card asks." },
 	{ slug: "software-team", title: "Run a software team", description: "Get one reviewed change from a team of three bots, from Builder's Software team start to your approval." },
 	{ slug: "bots", title: "Bots and rooms", description: "Chats, approval cards, memory, routines, skills, artifacts and rooms." },
+	{ slug: "routines", title: "Routines", description: "Run a routine on a schedule, from a program on this computer or on GitHub events, and follow and limit its runs." },
 	{ slug: "teams", title: "Teams", description: "How a team takes a task from its inbox to your approval, where you see its work, and how to limit what it spends." },
 	{ slug: "window", title: "The window", description: "Find any chat, message or command fast, and set up the window the way you like it." },
 	{ slug: "phone", title: "Phone access", description: "Read your chats, message your bots and answer approval cards from your phone, and what that opens up." },

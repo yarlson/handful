@@ -396,18 +396,16 @@ func (s *Service) PostToRoomWithMeta(ctx context.Context, roomID, botID, turnID,
 	if room.IsTeam() {
 		workspace = s.TeamWorkspace(room.ID)
 	}
-	media, err := s.saveBotFiles(workspace, files)
+	saved, err := s.saveBotFiles(workspace, files)
 	if err != nil {
 		return nil, err
 	}
 	body := map[string]any{"text": text, "fallback": false, "needsReply": needsReply, "speakerId": speaker.ID, "speakerName": speaker.Name}
-	if len(media) > 0 {
-		body["media"] = media
-	}
+	saved.addTo(body)
 	meta.addTo(body)
 	addQuestion(body, needsReply, question)
 	if _, err := s.AppendEntry(ctx, roomID, KindBot, turnID, body); err != nil {
-		return nil, errors.Join(err, s.removeMedia(media))
+		return nil, errors.Join(err, s.removeMedia(saved.Media))
 	}
 	var woken []string
 	for _, m := range roomWakes(text, room, botID, hops) {

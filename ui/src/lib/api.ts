@@ -50,14 +50,28 @@ export type Bot = {
   tasks: BackgroundTask[]
 }
 
+// A file to send: its content in base64 and its name on the user's device.
+export type OutgoingFile = { data: string; name: string }
+
 // A background shell, monitor or subagent that a bot runs between turns.
 export type BackgroundTask = { id: string; description: string; bot?: string; botId?: string }
 
 // reactions are the user's emoji on a message, in the order of REACTIONS.
-export type UserBody = { text: string; media?: string[]; reactions?: string[]; answers?: string[] }
+// media are the stored file names; names and sizes are each file's display name and bytes, in
+// the same order. Messages sent before files had names have only media.
+export type UserBody = {
+  text: string
+  media?: string[]
+  names?: string[]
+  sizes?: number[]
+  reactions?: string[]
+  answers?: string[]
+}
 export type BotBody = {
   text: string
   media?: string[]
+  names?: string[]
+  sizes?: number[]
   fallback: boolean
   needsReply?: boolean
   question?: string // the one-line question, when it has one
@@ -537,12 +551,13 @@ export const api = {
       "GET",
       `/api/bots/${id}/entries?limit=${limit}${before === undefined ? "" : `&before=${before}`}`,
     ).then((r) => r.entries),
-  // media are base64-encoded file contents. clientNonce names the draft: a send of the same
-  // draft again, after an error, stores the message once (send.ts, draftNonce).
-  send: (id: string, text: string, clientNonce: string, media: string[] = [], answers: string[] = []) =>
+  // Each file is its base64-encoded content and its name. clientNonce names the draft: a send of
+  // the same draft again, after an error, stores the message once (send.ts, draftNonce).
+  send: (id: string, text: string, clientNonce: string, files: OutgoingFile[] = [], answers: string[] = []) =>
     request<{ turnId: string; duplicate: boolean }>("POST", `/api/bots/${id}/messages`, {
       text,
-      media,
+      media: files.map((f) => f.data),
+      names: files.map((f) => f.name),
       clientNonce,
       ...(answers.length > 0 && { answers }),
     }),

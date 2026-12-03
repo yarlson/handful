@@ -171,7 +171,7 @@ func textResult(format string, args ...any) *mcp.CallToolResult {
 
 type sendInput struct {
 	Text       string   `json:"text,omitempty" jsonschema:"the message for the user, in markdown; it can be empty when files are attached"`
-	Files      []string `json:"files,omitempty" jsonschema:"paths of images (PNG, JPEG, GIF, WebP) or videos (MP4, WebM, QuickTime) to show with the message, at most 4; a relative path is in your working directory; a file must be in your working directory, the media folder or a temp folder such as /tmp"`
+	Files      []string `json:"files,omitempty" jsonschema:"paths of files to show with the message, at most 4: images (PNG, JPEG, GIF, WebP), videos (MP4, WebM, QuickTime), PDFs, text or code files, or docx, xlsx or pptx files; a relative path is in your working directory; a file must be in your working directory, the media folder or a temp folder such as /tmp"`
 	NeedsReply bool     `json:"needs_reply,omitempty" jsonschema:"true when the message asks the user a question or for a decision and you cannot continue without the answer; the app then shows that you are waiting for the user"`
 	Question   string   `json:"question,omitempty" jsonschema:"with needs_reply: the question in one line, shown in the user's list of open questions; at most 140 characters"`
 	// ClosesQuestions are seqs of the bot's own open questions in this chat.
@@ -181,7 +181,7 @@ type sendInput struct {
 type agentMessageInput struct {
 	TargetID string   `json:"target_id" jsonschema:"id of a teammate bot, or of a room you are in"`
 	Message  string   `json:"message" jsonschema:"the message, self-contained and to the point"`
-	Files    []string `json:"files,omitempty" jsonschema:"room posts only: paths of images or videos to attach, at most 4, as for send_to_user; a relative path is in the team's shared folder when the room is a team, else in your own folder"`
+	Files    []string `json:"files,omitempty" jsonschema:"room posts only: paths of files to attach, at most 4, as for send_to_user; a relative path is in the team's shared folder when the room is a team, else in your own folder"`
 	Priority bool     `json:"priority" jsonschema:"true wakes a teammate now (they must act or answer); false delivers it at their next turn outside a team (updates, FYIs). Room posts always land at once."`
 }
 
@@ -307,7 +307,7 @@ const updateBoardDescription = "Work on your team's board in a turn in your team
 func newToolServer(svc *core.Service, current func() (runContext, bool), meta func(runContext) core.PostMeta) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: mcpServerName, Version: "1"}, nil)
 	h := tools{svc: svc, meta: meta}
-	addRunTool(s, current, &mcp.Tool{Name: "send_to_user", Description: "Send a message to the user, with images or videos if you attach files. This is the only output the user sees. During a turn in a room, it posts into the room for everyone."}, h.sendToUser)
+	addRunTool(s, current, &mcp.Tool{Name: "send_to_user", Description: "Send a message to the user, with files if you attach them. This is the only output the user sees. During a turn in a room, it posts into the room for everyone."}, h.sendToUser)
 	addRunTool(s, current, &mcp.Tool{Name: "recall_memory", Description: "Search your durable memory and the shared user memory for facts that are not in your prompt."}, h.recallMemory)
 	addRunTool(s, current, &mcp.Tool{Name: "approve", Description: "Internal: asks the user to approve a tool call."}, h.approve)
 	// Text from outside Handful steers an event run, so it gets no tool whose change outlives

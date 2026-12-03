@@ -451,6 +451,9 @@ func TestMessageMediaAreStoredAndServed(t *testing.T) {
 		t.Fatalf("GET image: %d, type %q, nosniff %q, %d bytes; want 200, image/png, nosniff, the %d bytes sent",
 			got.Code, got.Header().Get("Content-Type"), got.Header().Get("X-Content-Type-Options"), got.Body.Len(), pic.Len())
 	}
+	if d, csp := got.Header().Get("Content-Disposition"), got.Header().Get("Content-Security-Policy"); d != "" || csp != "" {
+		t.Fatalf("GET image: Content-Disposition %q, Content-Security-Policy %q; want neither, so the chat shows it", d, csp)
+	}
 	if rec := do(h, "GET", "/api/media/"+uuid.NewString()+".png", "", nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("GET unknown image: %d; want 404", rec.Code)
 	}
@@ -487,6 +490,77 @@ func TestVideoIsServedWithItsTypeAndInRanges(t *testing.T) {
 	got := do(h, "GET", "/api/media/"+user.Media[0], "", map[string]string{"Range": "bytes=8-11"})
 	if got.Code != http.StatusPartialContent || got.Header().Get("Content-Type") != "video/mp4" || got.Body.String() != "mp42" {
 		t.Fatalf("GET bytes 8-11: %d, type %q, body %q; want 206, video/mp4, \"mp42\"", got.Code, got.Header().Get("Content-Type"), got.Body)
+	}
+	if d, csp := got.Header().Get("Content-Disposition"), got.Header().Get("Content-Security-Policy"); d != "" || csp != "" {
+		t.Fatalf("GET video: Content-Disposition %q, Content-Security-Policy %q; want neither, so the chat plays it", d, csp)
+	}
+}
+
+// A PDF or text file is kept with its name, and is served only as a download
+// that the browser never shows or runs in the app's origin.
+func TestFilesAreKeptWithTheirNamesAndServedAsDownloads(t *testing.T) {
+	h, svc := newTestHandler(t)
+	rec := do(h, "POST", "/api/bots", `{"name":"Scout"}`, jsonHeader)
+	var bot struct{ ID string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &bot); err != nil {
+		t.Fatal(err)
+	}
+	files := []struct {
+		name, content, wantType string
+	}{
+		{"invoice.pdf", "%PDF-1.7\n%%EOF\n", "application/pdf"},
+		{"notes.txt", "<script>alert(1)</script>", "text/plain; charset=utf-8"},
+		{"app.js", "document.cookie", "text/plain; charset=utf-8"},
+	}
+	var media, names []string
+	for _, f := range files {
+		media = append(media, base64.StdEncoding.EncodeToString([]byte(f.content)))
+		names = append(names, f.name)
+	}
+	body, _ := json.Marshal(map[string]any{"text": "files", "clientNonce": "n1", "media": media, "names": names})
+
+	if rec := do(h, "POST", "/api/bots/"+bot.ID+"/messages", string(body), jsonHeader); rec.Code != http.StatusAccepted {
+		t.Fatalf("send files: %d %s; want 202", rec.Code, rec.Body)
+	}
+
+	entries, err := svc.Entries(context.Background(), bot.ID, 0, 0)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("entries = %v, %v; want the user message", entries, err)
+	}
+	var user struct {
+		Media []string
+		Names []string
+	}
+	if err := json.Unmarshal(entries[0].Body, &user); err != nil || len(user.Media) != 3 || strings.Join(user.Names, ",") != "invoice.pdf,notes.txt,app.js" {
+		t.Fatalf("user entry %s; want three files named invoice.pdf, notes.txt and app.js", entries[0].Body)
+	}
+	for i, f := range files {
+		got := do(h, "GET", "/api/media/"+user.Media[i], "", nil)
+		headers := []string{got.Header().Get("Content-Type"), got.Header().Get("Content-Disposition"), got.Header().Get("X-Content-Type-Options"), got.Header().Get("Content-Security-Policy")}
+		want := []string{f.wantType, "attachment", "nosniff", "sandbox; default-src 'none'"}
+		if got.Code != http.StatusOK || strings.Join(headers, " | ") != strings.Join(want, " | ") || got.Body.String() != f.content {
+			t.Errorf("GET %s: %d, headers %q, body %q; want 200, %q, the content sent", f.name, got.Code, headers, got.Body, want)
+		}
+	}
+}
+
+func TestASendWithANameMissingIsRefused(t *testing.T) {
+	h, svc := newTestHandler(t)
+	rec := do(h, "POST", "/api/bots", `{"name":"Scout"}`, jsonHeader)
+	var bot struct{ ID string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &bot); err != nil {
+		t.Fatal(err)
+	}
+	text := base64.StdEncoding.EncodeToString([]byte("hello"))
+	body, _ := json.Marshal(map[string]any{"text": "files", "clientNonce": "n1", "media": []string{text, text}, "names": []string{"a.txt"}})
+
+	rec = do(h, "POST", "/api/bots/"+bot.ID+"/messages", string(body), jsonHeader)
+
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "names has 1 entries for 2 files; give one name for each file") {
+		t.Fatalf("send 2 files with 1 name: %d %s; want 400 asking for one name per file", rec.Code, rec.Body)
+	}
+	if entries, _ := svc.Entries(context.Background(), bot.ID, 0, 0); len(entries) != 0 {
+		t.Fatalf("entries = %d; want none stored", len(entries))
 	}
 }
 

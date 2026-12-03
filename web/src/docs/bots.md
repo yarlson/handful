@@ -26,7 +26,7 @@ Each bot works in its own folder, `~/.handful/bots/<bot id>/workspace`. The bot 
 ## Talk to a bot
 
 - Write a message and press Enter to send it. While the bot works, the chat shows each tool that it uses. Two or more tool calls in a row fold into one row, "N tool calls", with a count per tool. Click it to see each call. A row of a file edit shows the lines added and removed, and opens to the diff.
-- To send images or videos, paste them into the message box, drop them on the chat, or click **Attach images or videos**. Bots can send you images and videos too.
+- To send images or videos, paste them into the message box, drop them on the chat, or click **Attach files**. Bots can send you images and videos too.
   - A message can carry up to 4 files, 100 MB in total.
   - Images: PNG, JPEG, GIF or WebP, up to 10 MB each.
   - Videos: MP4, WebM or QuickTime, up to 50 MB each.

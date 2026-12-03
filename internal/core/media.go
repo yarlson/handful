@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -12,31 +13,82 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
 	"handful/internal/db"
 )
 
-// Limits for the media files of one message. Claude Code shrinks a large
-// image to fit the model, so these limits only bound storage and request size.
+// Limits for the files of one message. Claude Code shrinks a large image to
+// fit the model, so these limits only bound storage and request size.
 const (
-	MaxMedia      = 4
-	MaxImageBytes = 10 << 20
-	MaxVideoBytes = 50 << 20
-	MaxMediaBytes = 100 << 20 // all files of one message together
+	MaxMedia       = 4
+	MaxImageBytes  = 10 << 20
+	MaxVideoBytes  = 50 << 20
+	MaxPDFBytes    = 25 << 20
+	MaxTextBytes   = 5 << 20
+	MaxMediaBytes  = 100 << 20 // all files of one message together
+	maxFileNameLen = 120       // characters of a display name
 )
 
-// mediaExts maps each accepted media type, sniffed from the content, to the
-// extension of its stored file.
-var mediaExts = map[string]string{
-	"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp",
-	"video/mp4": ".mp4", "video/webm": ".webm", "video/quicktime": ".mov",
+// FileKind is how a bot reads an attached file and how the chat shows it.
+type FileKind int
+
+const (
+	FileImage FileKind = iota
+	FileVideo
+	FilePDF
+	FileText
+)
+
+// fileType is a type of file that a message can carry: its kind, the
+// extension of its stored file, the content type it is served with, and the
+// size limit of one file.
+type fileType struct {
+	kind        FileKind
+	ext         string
+	contentType string
+	limit       int
 }
 
-// mediaFile is the content of a file for a message. label names it in errors.
+// mediaTypes are the images and videos, which the server tells by sniffing
+// the content.
+var mediaTypes = []fileType{
+	{FileImage, ".png", "image/png", MaxImageBytes},
+	{FileImage, ".jpg", "image/jpeg", MaxImageBytes},
+	{FileImage, ".gif", "image/gif", MaxImageBytes},
+	{FileImage, ".webp", "image/webp", MaxImageBytes},
+	{FileVideo, ".mp4", "video/mp4", MaxVideoBytes},
+	{FileVideo, ".webm", "video/webm", MaxVideoBytes},
+	{FileVideo, ".mov", "video/quicktime", MaxVideoBytes},
+}
+
+var pdfType = fileType{FilePDF, ".pdf", "application/pdf", MaxPDFBytes}
+
+// textExts are the extensions of the text and code files. Content cannot tell
+// them apart, so the name's extension decides. Every one is served as plain
+// text, so that no extension makes a browser run the file.
+var textExts = strings.Fields("txt md log csv tsv json jsonl yaml yml toml ipynb go py js mjs cjs ts tsx jsx java kt swift c h cc cpp hpp cs rb rs php sh bash zsh sql css scss lua r scala dart")
+
+// storedTypes maps the extension of a stored file to its type.
+var storedTypes = func() map[string]fileType {
+	types := map[string]fileType{pdfType.ext: pdfType}
+	for _, t := range mediaTypes {
+		types[t.ext] = t
+	}
+	for _, ext := range textExts {
+		types["."+ext] = fileType{FileText, "." + ext, "text/plain; charset=utf-8", MaxTextBytes}
+	}
+	return types
+}()
+
+// mediaFile is the content of a file for a message. label names it in
+// errors; name is its display name.
 type mediaFile struct {
 	label string
+	name  string
 	data  []byte
 }
 
@@ -50,58 +102,128 @@ func sniffMedia(data []byte) string {
 	return http.DetectContentType(data)
 }
 
-// userBody is the body of a user entry. Media are file names in MediaDir.
+// typeOf decides the type of a file. The checks run in this order, and the
+// first match decides: an image or a video by its content, a PDF by its
+// content, then a text or code file by the extension of its name. So a PDF
+// named notes.txt is a PDF.
+func typeOf(f mediaFile) (fileType, error) {
+	sniffed := sniffMedia(f.data)
+	for _, t := range mediaTypes {
+		if t.contentType == sniffed {
+			return t, nil
+		}
+	}
+	if bytes.HasPrefix(f.data, []byte("%PDF-")) {
+		return pdfType, nil
+	}
+	t, ok := storedTypes[strings.ToLower(filepath.Ext(f.name))]
+	if !ok || t.kind != FileText {
+		return fileType{}, invalid("%s is not a file type Handful can attach: attach an image (PNG, JPEG, GIF, WebP), a video (MP4, WebM, QuickTime), a PDF, a text or code file, or a docx, xlsx or pptx file", f.label)
+	}
+	if !utf8.Valid(f.data) || bytes.ContainsRune(f.data, 0) {
+		return fileType{}, invalid("%s is not UTF-8 text; save it as UTF-8 and attach it again", f.label)
+	}
+	return t, nil
+}
+
+// displayName is the name a file is shown with: the part after the last / or
+// \, without control characters, cut before its extension to maxFileNameLen
+// characters. It is never used as a path.
+func displayName(raw string) string {
+	base := raw[strings.LastIndexAny(raw, `/\`)+1:]
+	name := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, base)
+	runes := []rune(name)
+	ext := []rune(filepath.Ext(name))
+	if len(ext) >= maxFileNameLen {
+		ext = nil
+	}
+	stem := runes[:len(runes)-len(ext)]
+	return string(stem[:min(len(stem), maxFileNameLen-len(ext))]) + string(ext)
+}
+
+// savedFiles are the files of a message in the order they were attached: the
+// stored file names in MediaDir, and each file's display name and size in
+// bytes. An entry stored before names were kept has only media.
+type savedFiles struct {
+	Media []string `json:"media,omitempty"`
+	Names []string `json:"names,omitempty"`
+	Sizes []int    `json:"sizes,omitempty"`
+}
+
+// addTo puts the files into a message body.
+func (f savedFiles) addTo(body map[string]any) {
+	if len(f.Media) == 0 {
+		return
+	}
+	body["media"], body["names"], body["sizes"] = f.Media, f.Names, f.Sizes
+}
+
+// userBody is the body of a user entry.
 type userBody struct {
-	Text    string   `json:"text"`
-	Media   []string `json:"media,omitempty"`
+	Text string `json:"text"`
+	savedFiles
 	Answers []string `json:"answers,omitempty"` // the questions (entry ids) it answers
 }
 
-// MediaDir holds the media files of messages.
+// MediaDir holds the files of messages.
 func (s *Service) MediaDir() string { return filepath.Join(s.dataDir, "media") }
 
-// saveMedia checks the files and writes them to MediaDir. It returns their
-// file names. If it fails, it removes the files it wrote.
-func (s *Service) saveMedia(files []mediaFile) ([]string, error) {
+// saveMedia checks the files and writes them to MediaDir. If it fails, it
+// removes the files it wrote.
+func (s *Service) saveMedia(files []mediaFile) (savedFiles, error) {
 	if len(files) > MaxMedia {
-		return nil, invalid("a message can carry at most %d files", MaxMedia)
+		return savedFiles{}, invalid("a message can carry at most %d files", MaxMedia)
 	}
-	exts := make([]string, len(files))
+	types := make([]fileType, len(files))
 	total := 0
 	for i, f := range files {
-		typ := sniffMedia(f.data)
-		ext, ok := mediaExts[typ]
-		if !ok {
-			return nil, invalid("%s is not a PNG, JPEG, GIF or WebP image, or an MP4, WebM or QuickTime video", f.label)
+		t, err := typeOf(f)
+		if err != nil {
+			return savedFiles{}, err
 		}
-		limit := MaxImageBytes
-		if strings.HasPrefix(typ, "video/") {
-			limit = MaxVideoBytes
+		if len(f.data) > t.limit {
+			return savedFiles{}, invalid("%s is larger than %d MB", f.label, t.limit>>20)
 		}
-		if len(f.data) > limit {
-			return nil, invalid("%s is larger than %d MB", f.label, limit>>20)
-		}
-		exts[i] = ext
+		types[i] = t
 		total += len(f.data)
 	}
 	if total > MaxMediaBytes {
-		return nil, invalid("the files of a message are larger than %d MB together", MaxMediaBytes>>20)
+		return savedFiles{}, invalid("the files of a message are larger than %d MB together", MaxMediaBytes>>20)
 	}
-	names := make([]string, 0, len(files))
+	var saved savedFiles
 	for i, f := range files {
-		names = append(names, uuid.NewString()+exts[i])
-		if err := os.WriteFile(filepath.Join(s.MediaDir(), names[i]), f.data, 0o600); err != nil {
-			return nil, errors.Join(fmt.Errorf("save %s: %w", f.label, err), s.removeMedia(names))
+		saved.Media = append(saved.Media, uuid.NewString()+types[i].ext)
+		saved.Names = append(saved.Names, f.name)
+		saved.Sizes = append(saved.Sizes, len(f.data))
+		if err := os.WriteFile(filepath.Join(s.MediaDir(), saved.Media[i]), f.data, 0o600); err != nil {
+			return savedFiles{}, errors.Join(fmt.Errorf("save %s: %w", f.label, err), s.removeMedia(saved.Media))
 		}
 	}
-	return names, nil
+	return saved, nil
 }
 
-// uploadedMedia labels the files that a user sends as "file 1", "file 2", ...
-func uploadedMedia(data [][]byte) []mediaFile {
-	files := make([]mediaFile, len(data))
-	for i, d := range data {
-		files[i] = mediaFile{label: fmt.Sprintf("file %d", i+1), data: d}
+// Upload is a file that the user sends with a message. Name is the file's
+// name on the user's device, or "" from a client that sends no names.
+type Upload struct {
+	Name string
+	Data []byte
+}
+
+// uploadedMedia names each file by its display name. A file with no name is
+// "file 1", "file 2", ... by its place in the message.
+func uploadedMedia(uploads []Upload) []mediaFile {
+	files := make([]mediaFile, len(uploads))
+	for i, u := range uploads {
+		name := displayName(u.Name)
+		if name == "" {
+			name = fmt.Sprintf("file %d", i+1)
+		}
+		files[i] = mediaFile{label: name, name: name, data: u.Data}
 	}
 	return files
 }
@@ -110,11 +232,11 @@ func uploadedMedia(data [][]byte) []mediaFile {
 // where the bot works in the turn: its own workspace or its team's folder. A
 // relative path is in workspace. A file must be, after symlinks, in
 // workspace, the media folder or a temp folder, so that a misled bot cannot
-// post the user's own files; the content must be a media file within the
-// limits.
-func (s *Service) saveBotFiles(workspace string, paths []string) ([]string, error) {
+// post the user's own files; the content must be a file type a message can
+// carry, within the limits. A file's display name is the base name of its path.
+func (s *Service) saveBotFiles(workspace string, paths []string) (savedFiles, error) {
 	if len(paths) > MaxMedia {
-		return nil, invalid("a message can carry at most %d files", MaxMedia)
+		return savedFiles{}, invalid("a message can carry at most %d files", MaxMedia)
 	}
 	files := make([]mediaFile, 0, len(paths))
 	for _, p := range paths {
@@ -124,13 +246,13 @@ func (s *Service) saveBotFiles(workspace string, paths []string) ([]string, erro
 		}
 		path, err := s.allowedBotFile(workspace, path, p)
 		if err != nil {
-			return nil, err
+			return savedFiles{}, err
 		}
 		data, err := readMediaFile(path, p)
 		if err != nil {
-			return nil, err
+			return savedFiles{}, err
 		}
-		files = append(files, mediaFile{label: p, data: data})
+		files = append(files, mediaFile{label: p, name: displayName(p), data: data})
 	}
 	return s.saveMedia(files)
 }
@@ -197,18 +319,13 @@ func (s *Service) removeMedia(names []string) error {
 	return errors.Join(errs...)
 }
 
-// OpenMedia opens a stored media file by its name and returns its content
+// OpenMedia opens a stored file by its name and returns its content
 // type. A name that saveMedia cannot create is not found, so the name cannot
 // reach outside MediaDir.
 func (s *Service) OpenMedia(name string) (*os.File, string, error) {
 	ext := filepath.Ext(name)
-	typ := ""
-	for t, e := range mediaExts {
-		if e == ext {
-			typ = t
-		}
-	}
-	if _, err := uuid.Parse(strings.TrimSuffix(name, ext)); err != nil || typ == "" {
+	t, ok := storedTypes[ext]
+	if _, err := uuid.Parse(strings.TrimSuffix(name, ext)); err != nil || !ok {
 		return nil, "", notFound("media file", name)
 	}
 	f, err := os.Open(filepath.Join(s.MediaDir(), name))
@@ -218,12 +335,38 @@ func (s *Service) OpenMedia(name string) (*os.File, string, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("open media file %s: %w", name, err)
 	}
-	return f, typ, nil
+	return f, t.contentType, nil
 }
 
-// TurnMedia returns the file names, in MediaDir, of the media attached to the
-// user message that started the turn.
-func (s *Service) TurnMedia(ctx context.Context, botID, turnID string) ([]string, error) {
+// Attachment is a file of a message, as a bot reads it.
+type Attachment struct {
+	Path string // the stored file, in the media folder
+	Name string // the display name
+	Size int64  // in bytes; -1 when the file is gone
+	Kind FileKind
+}
+
+// Attachments returns the files of a message from the stored file names in
+// mediaDir and their display names. An entry stored before names were kept
+// names its files "file 1", "file 2", ...
+func Attachments(mediaDir string, media, names []string) []Attachment {
+	files := make([]Attachment, len(media))
+	for i, file := range media {
+		a := Attachment{Path: filepath.Join(mediaDir, file), Name: fmt.Sprintf("file %d", i+1), Size: -1, Kind: storedTypes[filepath.Ext(file)].kind}
+		if i < len(names) {
+			a.Name = names[i]
+		}
+		if info, err := os.Stat(a.Path); err == nil {
+			a.Size = info.Size()
+		}
+		files[i] = a
+	}
+	return files
+}
+
+// TurnAttachments returns the files attached to the user message that
+// started the turn.
+func (s *Service) TurnAttachments(ctx context.Context, botID, turnID string) ([]Attachment, error) {
 	raw, err := s.q.GetTurnUserEntryBody(ctx, db.GetTurnUserEntryBodyParams{BotID: botID, TurnID: turnID})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -235,5 +378,5 @@ func (s *Service) TurnMedia(ctx context.Context, botID, turnID string) ([]string
 	if err := json.Unmarshal([]byte(raw), &body); err != nil {
 		return nil, fmt.Errorf("decode the user message of turn %s: %w", turnID, err)
 	}
-	return body.Media, nil
+	return Attachments(s.MediaDir(), body.Media, body.Names), nil
 }

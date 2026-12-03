@@ -4,7 +4,7 @@ Each `claude` process connects to Handful's MCP endpoint, `/mcp`, with a bearer 
 
 - `send_to_user`: send a message to the user. This is the only output the user sees. In a room turn, it posts into the room.
   - `text`: markdown. It can be empty when files are attached.
-  - `files`: up to 4 paths of images or videos.
+  - `files`: up to 4 paths of images, videos, PDFs, text or code files, or docx, xlsx or pptx files.
   - `needs_reply`: true when the bot cannot continue without an answer. The app then shows that the bot waits for you.
 - `send_to_agent`: message another bot, or post into a room that the bot is in. In a team turn, the target is the team itself, or a room that the bot is in when the post wakes no one (a post wakes only the members it @mentions).
   - `target_id`: the id of a bot, or of a room.

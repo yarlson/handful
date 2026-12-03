@@ -26,10 +26,13 @@ Each bot works in its own folder, `~/.handful/bots/<bot id>/workspace`. The bot 
 ## Talk to a bot
 
 - Write a message and press Enter to send it. While the bot works, the chat shows each tool that it uses. Two or more tool calls in a row fold into one row, "N tool calls", with a count per tool. Click it to see each call. A row of a file edit shows the lines added and removed, and opens to the diff.
-- To send images or videos, paste them into the message box, drop them on the chat, or click **Attach files**. Bots can send you images and videos too.
+- To send files, paste them into the message box, drop them on the chat, or click **Attach files**. Bots can send you files too.
   - A message can carry up to 4 files, 100 MB in total.
   - Images: PNG, JPEG, GIF or WebP, up to 10 MB each.
   - Videos: MP4, WebM or QuickTime, up to 50 MB each.
+  - PDFs, and Word, Excel and PowerPoint files (docx, xlsx, pptx), up to 25 MB each. Files with macros are refused.
+  - Text and code files, such as md, txt, log, csv, json, yaml and py, up to 5 MB each, in UTF-8.
+  - A PDF, Office, text or code file shows as a chip with its name, type and size. Click the chip to download the file.
 - To react to a message, point at it, click **Add reaction**, and choose 👍, 👎, ❤️, 😂, 👀 or ✅. Click a reaction to remove it. Reactions are for you only: bots do not see them, and a reaction never wakes a bot.
 - **Copy message** and **Copy link** are on each message too. A link opens the chat at that message.
 - ↑ in an empty message box, or with the cursor at its start, brings back the messages that you sent in this chat from this browser, newest first. ↓ goes forward again.

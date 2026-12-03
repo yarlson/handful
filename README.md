@@ -38,7 +38,7 @@ Then open <http://127.0.0.1:7777>.
 ## First steps
 
 1. **Start with Builder.** On the first start, Handful has one bot, Builder. Tell it what you want help with, or pick one of its starts: a personal assistant, a software team, a research desk or a writing studio. Builder asks a few questions, then shows the setup on a card. **Create** makes all of its bots, teams and rooms at once.
-2. **Talk to a bot.** Write a message and send it. While the bot works, the chat shows each tool that it uses. Then the bot answers. You can send images and videos, and so can the bot.
+2. **Talk to a bot.** Write a message and send it. While the bot works, the chat shows each tool that it uses. Then the bot answers. You can send files, such as images, videos, PDFs, text and code files, and Word, Excel and PowerPoint files, and so can the bot.
 3. **Answer when a bot asks.** A bot reads files and searches the web without asking. Before it runs a command, changes a file or calls a connector tool, it shows an approval card: **Allow once**, **Always allow** for that tool, or **Deny**.
 
 [First steps](https://handful.dev/docs/first-steps/) has the first ten minutes in full, and how to make a bot by hand.

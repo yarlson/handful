@@ -644,8 +644,11 @@ func (c routineCall) owned() error {
 
 func (c routineCall) describe(r core.Routine) string {
 	next := "paused"
-	if r.Enabled && r.NextRunAt != nil {
+	switch {
+	case r.Enabled && r.NextRunAt != nil:
 		next = "next run " + time.UnixMilli(*r.NextRunAt).In(c.svc.Location()).Format("Mon Jan 2 15:04 MST")
+	case r.Enabled && r.Schedule == "":
+		next = "runs only on Run now"
 	}
 	if last := lastRun(r, c.svc.Location()); last != "" {
 		next += ", " + last
@@ -654,6 +657,9 @@ func (c routineCall) describe(r core.Routine) string {
 }
 
 func (c routineCall) create() (*mcp.CallToolResult, any, error) {
+	if strings.TrimSpace(c.in.Schedule) == "" {
+		return nil, nil, fmt.Errorf("give the routine a schedule: a 5-field cron or @hourly/@daily/@weekly/@every 2h")
+	}
 	r, err := c.svc.CreateRoutine(c.ctx, c.rc.BotID, c.in.Name, c.in.Prompt, c.in.Schedule)
 	if err != nil {
 		return nil, nil, err

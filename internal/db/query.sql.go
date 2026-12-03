@@ -357,9 +357,10 @@ func (q *Queries) CancelQueuedRoomTurns(ctx context.Context, arg CancelQueuedRoo
 	return err
 }
 
-const cancelQueuedRoutineTurns = `-- name: CancelQueuedRoutineTurns :exec
+const cancelQueuedRoutineTurns = `-- name: CancelQueuedRoutineTurns :many
 UPDATE turns SET status = 'interrupted', error = ?1, finished_at = ?2
 WHERE status = 'queued' AND id IN (SELECT turn_id FROM routine_turns WHERE routine_id = ?3)
+RETURNING id
 `
 
 type CancelQueuedRoutineTurnsParams struct {
@@ -368,9 +369,27 @@ type CancelQueuedRoutineTurnsParams struct {
 	RoutineID string        `json:"routine_id"`
 }
 
-func (q *Queries) CancelQueuedRoutineTurns(ctx context.Context, arg CancelQueuedRoutineTurnsParams) error {
-	_, err := q.db.ExecContext(ctx, cancelQueuedRoutineTurns, arg.Reason, arg.At, arg.RoutineID)
-	return err
+func (q *Queries) CancelQueuedRoutineTurns(ctx context.Context, arg CancelQueuedRoutineTurnsParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, cancelQueuedRoutineTurns, arg.Reason, arg.At, arg.RoutineID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const cancelQueuedTurnsOf = `-- name: CancelQueuedTurnsOf :exec
@@ -404,7 +423,7 @@ func (q *Queries) CancelQueuedTurnsOfBotInRoom(ctx context.Context, arg CancelQu
 	return err
 }
 
-const cancelTurn = `-- name: CancelTurn :exec
+const cancelTurn = `-- name: CancelTurn :execrows
 UPDATE turns SET status = 'interrupted', error = ?, finished_at = ? WHERE id = ? AND status = 'queued'
 `
 
@@ -414,9 +433,12 @@ type CancelTurnParams struct {
 	ID         string        `json:"id"`
 }
 
-func (q *Queries) CancelTurn(ctx context.Context, arg CancelTurnParams) error {
-	_, err := q.db.ExecContext(ctx, cancelTurn, arg.Error, arg.FinishedAt, arg.ID)
-	return err
+func (q *Queries) CancelTurn(ctx context.Context, arg CancelTurnParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, cancelTurn, arg.Error, arg.FinishedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const countChatMessagesSince = `-- name: CountChatMessagesSince :one
@@ -1164,6 +1186,58 @@ func (q *Queries) GetEntry(ctx context.Context, id string) (Entry, error) {
 	return i, err
 }
 
+const getEventRunState = `-- name: GetEventRunState :one
+SELECT rr.turn_id, rr.bot_id, rr.routine_id, rr.routine_name, rr.started_by, rr.max_turns, rr.stop, rr.created_at,
+  t.status, t.error, t.started_at, t.finished_at,
+  (SELECT COUNT(*) FROM entries e WHERE e.turn_id = rr.turn_id AND e.kind = 'approval'
+     AND json_extract(e.body, '$.status') = 'pending') AS pending,
+  (SELECT COUNT(*) FROM entries e WHERE e.turn_id = rr.turn_id AND e.kind = 'approval'
+     AND json_extract(e.body, '$.status') IN ('denied', 'expired')) AS refused
+FROM routine_runs rr JOIN turns t ON t.id = rr.turn_id
+WHERE rr.turn_id = ?
+`
+
+type GetEventRunStateRow struct {
+	TurnID      string        `json:"turn_id"`
+	BotID       string        `json:"bot_id"`
+	RoutineID   string        `json:"routine_id"`
+	RoutineName string        `json:"routine_name"`
+	StartedBy   string        `json:"started_by"`
+	MaxTurns    int64         `json:"max_turns"`
+	Stop        string        `json:"stop"`
+	CreatedAt   int64         `json:"created_at"`
+	Status      string        `json:"status"`
+	Error       string        `json:"error"`
+	StartedAt   sql.NullInt64 `json:"started_at"`
+	FinishedAt  sql.NullInt64 `json:"finished_at"`
+	Pending     int64         `json:"pending"`
+	Refused     int64         `json:"refused"`
+}
+
+// What event run turn_id's status is made of: its turn's state, the limit that stopped it, and
+// its approval cards that wait (pending) or that refused a tool call (refused).
+func (q *Queries) GetEventRunState(ctx context.Context, turnID string) (GetEventRunStateRow, error) {
+	row := q.db.QueryRowContext(ctx, getEventRunState, turnID)
+	var i GetEventRunStateRow
+	err := row.Scan(
+		&i.TurnID,
+		&i.BotID,
+		&i.RoutineID,
+		&i.RoutineName,
+		&i.StartedBy,
+		&i.MaxTurns,
+		&i.Stop,
+		&i.CreatedAt,
+		&i.Status,
+		&i.Error,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.Pending,
+		&i.Refused,
+	)
+	return i, err
+}
+
 const getGoal = `-- name: GetGoal :one
 SELECT id, team_id, text, state, budget, queue_pos, created_at, origin, from_team_id, from_bot_id, from_goal_id, brief, artifact_ids, intake_note, asked_at, ask_rounds, depth, pinned, later_until, passes, passed_by, waits_on_item_id, decision_ms, decision_tick, missed_at FROM goals WHERE id = ?
 `
@@ -1526,6 +1600,17 @@ func (q *Queries) GetTurnGoal(ctx context.Context, id string) (string, error) {
 	var goal_id string
 	err := row.Scan(&goal_id)
 	return goal_id, err
+}
+
+const getTurnPrompt = `-- name: GetTurnPrompt :one
+SELECT prompt FROM turns WHERE id = ?
+`
+
+func (q *Queries) GetTurnPrompt(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getTurnPrompt, id)
+	var prompt string
+	err := row.Scan(&prompt)
+	return prompt, err
 }
 
 const getTurnTask = `-- name: GetTurnTask :one
@@ -1954,6 +2039,27 @@ func (q *Queries) InsertRoutineRun(ctx context.Context, arg InsertRoutineRunPara
 	return err
 }
 
+const insertRoutineSkip = `-- name: InsertRoutineSkip :exec
+INSERT INTO routine_skips (id, routine_id, started_by, created_at) VALUES (?, ?, ?, ?)
+`
+
+type InsertRoutineSkipParams struct {
+	ID        string `json:"id"`
+	RoutineID string `json:"routine_id"`
+	StartedBy string `json:"started_by"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+func (q *Queries) InsertRoutineSkip(ctx context.Context, arg InsertRoutineSkipParams) error {
+	_, err := q.db.ExecContext(ctx, insertRoutineSkip,
+		arg.ID,
+		arg.RoutineID,
+		arg.StartedBy,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const insertRunningTurn = `-- name: InsertRunningTurn :one
 INSERT INTO turns (id, bot_id, source, prompt, status, room_id, hops, goal_id, item_id, created_at, started_at)
 VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?)
@@ -2193,6 +2299,17 @@ func (q *Queries) InsertUserTurn(ctx context.Context, arg InsertUserTurnParams) 
 		&i.Decision,
 	)
 	return i, err
+}
+
+const isEventRun = `-- name: IsEventRun :one
+SELECT EXISTS (SELECT 1 FROM routine_runs WHERE turn_id = ?) AS event
+`
+
+func (q *Queries) IsEventRun(ctx context.Context, turnID string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, isEventRun, turnID)
+	var event bool
+	err := row.Scan(&event)
+	return event, err
 }
 
 const lastGoalTurnStatus = `-- name: LastGoalTurnStatus :one
@@ -2851,7 +2968,8 @@ func (q *Queries) ListDueRoutines(ctx context.Context, nextRunAt sql.NullInt64) 
 
 const listEntriesAfterRev = `-- name: ListEntriesAfterRev :many
 SELECT bot_id, seq, rev, id, kind, turn_id, body, created_at FROM entries
-WHERE bot_id = ? AND rev > ?
+WHERE entries.bot_id = ? AND entries.rev > ?
+  AND NOT (kind IN ('activity', 'event') AND EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.turn_id = entries.turn_id))
 ORDER BY rev
 LIMIT ?
 `
@@ -2862,6 +2980,7 @@ type ListEntriesAfterRevParams struct {
 	Limit int64  `json:"limit"`
 }
 
+// A chat's entries changed after a rev, without an event run's tool calls and events.
 func (q *Queries) ListEntriesAfterRev(ctx context.Context, arg ListEntriesAfterRevParams) ([]Entry, error) {
 	rows, err := q.db.QueryContext(ctx, listEntriesAfterRev, arg.BotID, arg.Rev, arg.Limit)
 	if err != nil {
@@ -2896,7 +3015,8 @@ func (q *Queries) ListEntriesAfterRev(ctx context.Context, arg ListEntriesAfterR
 
 const listEntriesBeforeSeq = `-- name: ListEntriesBeforeSeq :many
 SELECT bot_id, seq, rev, id, kind, turn_id, body, created_at FROM entries
-WHERE bot_id = ? AND seq < ?
+WHERE entries.bot_id = ? AND entries.seq < ?
+  AND NOT (kind IN ('activity', 'event') AND EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.turn_id = entries.turn_id))
 ORDER BY seq DESC
 LIMIT ?
 `
@@ -2907,7 +3027,8 @@ type ListEntriesBeforeSeqParams struct {
 	Limit int64  `json:"limit"`
 }
 
-// A chat's newest entries below a seq, newest first.
+// A chat's newest entries below a seq, newest first. The tool calls and events of an event run
+// show only in the run's transcript.
 func (q *Queries) ListEntriesBeforeSeq(ctx context.Context, arg ListEntriesBeforeSeqParams) ([]Entry, error) {
 	rows, err := q.db.QueryContext(ctx, listEntriesBeforeSeq, arg.BotID, arg.Seq, arg.Limit)
 	if err != nil {
@@ -4085,6 +4206,113 @@ func (q *Queries) ListRoutineLimitsOfBot(ctx context.Context, botID string) ([]R
 	return items, nil
 }
 
+const listRoutineRunHistory = `-- name: ListRoutineRunHistory :many
+SELECT rr.turn_id, rr.started_by, rr.max_turns, rr.stop, rr.created_at,
+  t.status, t.error, t.started_at, t.finished_at,
+  (SELECT COUNT(*) FROM entries e WHERE e.turn_id = rr.turn_id AND e.kind = 'approval'
+     AND json_extract(e.body, '$.status') = 'pending') AS pending,
+  (SELECT COUNT(*) FROM entries e WHERE e.turn_id = rr.turn_id AND e.kind = 'approval'
+     AND json_extract(e.body, '$.status') IN ('denied', 'expired')) AS refused
+FROM routine_runs rr JOIN turns t ON t.id = rr.turn_id
+WHERE rr.routine_id = ?1
+ORDER BY rr.created_at DESC, rr.rowid DESC
+LIMIT ?2
+`
+
+type ListRoutineRunHistoryParams struct {
+	RoutineID string `json:"routine_id"`
+	Page      int64  `json:"page"`
+}
+
+type ListRoutineRunHistoryRow struct {
+	TurnID     string        `json:"turn_id"`
+	StartedBy  string        `json:"started_by"`
+	MaxTurns   int64         `json:"max_turns"`
+	Stop       string        `json:"stop"`
+	CreatedAt  int64         `json:"created_at"`
+	Status     string        `json:"status"`
+	Error      string        `json:"error"`
+	StartedAt  sql.NullInt64 `json:"started_at"`
+	FinishedAt sql.NullInt64 `json:"finished_at"`
+	Pending    int64         `json:"pending"`
+	Refused    int64         `json:"refused"`
+}
+
+// The newest event runs of routine routine_id, newest first, with what their status is made of.
+func (q *Queries) ListRoutineRunHistory(ctx context.Context, arg ListRoutineRunHistoryParams) ([]ListRoutineRunHistoryRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRoutineRunHistory, arg.RoutineID, arg.Page)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRoutineRunHistoryRow
+	for rows.Next() {
+		var i ListRoutineRunHistoryRow
+		if err := rows.Scan(
+			&i.TurnID,
+			&i.StartedBy,
+			&i.MaxTurns,
+			&i.Stop,
+			&i.CreatedAt,
+			&i.Status,
+			&i.Error,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.Pending,
+			&i.Refused,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRoutineSkips = `-- name: ListRoutineSkips :many
+SELECT id, routine_id, started_by, created_at FROM routine_skips WHERE routine_id = ?1
+ORDER BY created_at DESC, rowid DESC
+LIMIT ?2
+`
+
+type ListRoutineSkipsParams struct {
+	RoutineID string `json:"routine_id"`
+	Page      int64  `json:"page"`
+}
+
+func (q *Queries) ListRoutineSkips(ctx context.Context, arg ListRoutineSkipsParams) ([]RoutineSkip, error) {
+	rows, err := q.db.QueryContext(ctx, listRoutineSkips, arg.RoutineID, arg.Page)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RoutineSkip
+	for rows.Next() {
+		var i RoutineSkip
+		if err := rows.Scan(
+			&i.ID,
+			&i.RoutineID,
+			&i.StartedBy,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRoutines = `-- name: ListRoutines :many
 SELECT id, bot_id, name, prompt, schedule, enabled, next_run_at, last_run_at, created_at, updated_at, last_run_by FROM routines WHERE bot_id = ? ORDER BY created_at, rowid
 `
@@ -4384,8 +4612,62 @@ func (q *Queries) ListToolGrants(ctx context.Context, botID string) ([]string, e
 	return items, nil
 }
 
+const listTurnEntries = `-- name: ListTurnEntries :many
+SELECT bot_id, seq, rev, id, kind, turn_id, body, created_at FROM entries
+WHERE bot_id = ?1 AND turn_id = ?2 AND seq > ?3
+ORDER BY seq
+LIMIT ?4
+`
+
+type ListTurnEntriesParams struct {
+	BotID  string `json:"bot_id"`
+	TurnID string `json:"turn_id"`
+	After  int64  `json:"after"`
+	Page   int64  `json:"page"`
+}
+
+// One page of a turn's entries after a seq, in chat order.
+func (q *Queries) ListTurnEntries(ctx context.Context, arg ListTurnEntriesParams) ([]Entry, error) {
+	rows, err := q.db.QueryContext(ctx, listTurnEntries,
+		arg.BotID,
+		arg.TurnID,
+		arg.After,
+		arg.Page,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Entry
+	for rows.Next() {
+		var i Entry
+		if err := rows.Scan(
+			&i.BotID,
+			&i.Seq,
+			&i.Rev,
+			&i.ID,
+			&i.Kind,
+			&i.TurnID,
+			&i.Body,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUnreportedRoutineRuns = `-- name: ListUnreportedRoutineRuns :many
-SELECT rr.turn_id, rr.routine_id, rr.routine_name, rr.started_by, rr.max_turns, rr.stop, t.status
+SELECT rr.turn_id, rr.routine_id, rr.routine_name, rr.started_by, rr.max_turns, rr.stop, t.status, t.error,
+  (SELECT COUNT(*) FROM entries e WHERE e.turn_id = rr.turn_id AND e.kind = 'approval'
+     AND json_extract(e.body, '$.status') IN ('denied', 'expired')) AS refused
 FROM routine_runs rr JOIN turns t ON t.id = rr.turn_id
 WHERE rr.bot_id = ? AND rr.reported = 0 AND t.status IN ('done', 'failed', 'interrupted')
 ORDER BY rr.created_at, rr.rowid
@@ -4405,6 +4687,8 @@ type ListUnreportedRoutineRunsRow struct {
 	MaxTurns    int64  `json:"max_turns"`
 	Stop        string `json:"stop"`
 	Status      string `json:"status"`
+	Error       string `json:"error"`
+	Refused     int64  `json:"refused"`
 }
 
 // The bot's event runs that ended and that its main session was not told of, oldest first.
@@ -4425,6 +4709,8 @@ func (q *Queries) ListUnreportedRoutineRuns(ctx context.Context, arg ListUnrepor
 			&i.MaxTurns,
 			&i.Stop,
 			&i.Status,
+			&i.Error,
+			&i.Refused,
 		); err != nil {
 			return nil, err
 		}
@@ -5504,6 +5790,25 @@ type TouchPhoneSessionParams struct {
 
 func (q *Queries) TouchPhoneSession(ctx context.Context, arg TouchPhoneSessionParams) error {
 	_, err := q.db.ExecContext(ctx, touchPhoneSession, arg.At, arg.ID)
+	return err
+}
+
+const trimRoutineSkips = `-- name: TrimRoutineSkips :exec
+DELETE FROM routine_skips
+WHERE routine_skips.routine_id = ?1 AND routine_skips.id NOT IN (
+  SELECT kept.id FROM routine_skips kept WHERE kept.routine_id = ?1
+  ORDER BY kept.created_at DESC, kept.rowid DESC LIMIT ?2
+)
+`
+
+type TrimRoutineSkipsParams struct {
+	RoutineID string `json:"routine_id"`
+	Keep      int64  `json:"keep"`
+}
+
+// Deletes routine routine_id's skips but the newest keep.
+func (q *Queries) TrimRoutineSkips(ctx context.Context, arg TrimRoutineSkipsParams) error {
+	_, err := q.db.ExecContext(ctx, trimRoutineSkips, arg.RoutineID, arg.Keep)
 	return err
 }
 

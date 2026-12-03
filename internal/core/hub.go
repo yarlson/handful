@@ -7,7 +7,7 @@ import (
 
 // Event is one change that clients receive on the event stream.
 type Event struct {
-	Type        string            `json:"type"` // "entry", "state", "tasks", "bots", "pause", "drain", "restart" or "planWindows"
+	Type        string            `json:"type"` // "entry", "run-entry" (an entry shown only in an event run's transcript), "state", "tasks", "bots", "pause", "drain", "restart" or "planWindows"
 	BotID       string            `json:"botId,omitempty"`
 	Entry       *Entry            `json:"entry,omitempty"`
 	Running     *bool             `json:"running,omitempty"`

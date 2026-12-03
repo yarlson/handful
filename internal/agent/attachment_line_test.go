@@ -107,6 +107,14 @@ func TestAttachmentLineOmitsTheSizeOfAFileThatIsGone(t *testing.T) {
 	}
 }
 
+func TestAttachmentLineShowsTheSizeOfAnEmptyFile(t *testing.T) {
+	t.Parallel()
+	got := attachmentLine([]core.Attachment{{Path: "/m/a.txt", Name: "empty.txt", Size: 0, Kind: core.FileText}})
+	if want := `/m/a.txt ("empty.txt", 0 B)]`; !strings.HasSuffix(got, want) {
+		t.Errorf("line = %q; want it to end with %q", got, want)
+	}
+}
+
 func TestAttachmentLineIsEmptyWithNoFiles(t *testing.T) {
 	t.Parallel()
 	if got := attachmentLine(nil); got != "" {

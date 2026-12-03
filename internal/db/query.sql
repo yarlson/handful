@@ -305,7 +305,7 @@ SELECT EXISTS (
 );
 
 -- name: InsertGitHubEvent :exec
-INSERT INTO github_events (trigger_id, event_id, routine_id, outcome, started_by, created_at) VALUES (?, ?, ?, ?, ?, ?);
+INSERT INTO github_events (trigger_id, event_id, routine_id, outcome, created_at) VALUES (?, ?, ?, ?, ?);
 
 -- name: PruneGitHubEvents :exec
 DELETE FROM github_events WHERE created_at < ?;

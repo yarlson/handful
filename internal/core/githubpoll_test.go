@@ -270,7 +270,7 @@ func (f *githubFixture) prompts(t *testing.T) []string {
 // outcomes returns what the triggers recorded for each event they handled, in order.
 func (f *githubFixture) outcomes(t *testing.T) []string {
 	t.Helper()
-	rows, err := f.svc.sqlDB.QueryContext(context.Background(), `SELECT event_id, outcome, started_by FROM github_events ORDER BY rowid`)
+	rows, err := f.svc.sqlDB.QueryContext(context.Background(), `SELECT event_id, outcome FROM github_events ORDER BY rowid`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,11 +278,11 @@ func (f *githubFixture) outcomes(t *testing.T) []string {
 	var out []string
 	for rows.Next() {
 		var id int64
-		var outcome, startedBy string
-		if err := rows.Scan(&id, &outcome, &startedBy); err != nil {
+		var outcome string
+		if err := rows.Scan(&id, &outcome); err != nil {
 			t.Fatal(err)
 		}
-		out = append(out, fmt.Sprintf("%d %s: %s", id, outcome, startedBy))
+		out = append(out, fmt.Sprintf("%d %s", id, outcome))
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
@@ -917,7 +917,7 @@ func TestAnEventPastTheHourlyLimitIsRecordedAsSkipped(t *testing.T) {
 	if got := len(f.runs(t)); got != eventRunsPerRoutine {
 		t.Errorf("runs = %d, want %d", got, eventRunsPerRoutine)
 	}
-	if got, want := f.outcomes(t), []string{fmt.Sprintf("%d limit: a GitHub event: pull request #7 opened in Owner/Repo", id)}; !slices.Equal(got, want) {
+	if got, want := f.outcomes(t), []string{fmt.Sprintf("%d limit", id)}; !slices.Equal(got, want) {
 		t.Errorf("handled events = %q, want %q", got, want)
 	}
 	f.gh.with(func() { f.gh.version++ })
@@ -925,6 +925,14 @@ func TestAnEventPastTheHourlyLimitIsRecordedAsSkipped(t *testing.T) {
 	f.poll(t)
 	if got := len(f.runs(t)); got != eventRunsPerRoutine {
 		t.Errorf("runs after the hour = %d, want %d: a skipped event does not run later", got, eventRunsPerRoutine)
+	}
+	history, err := f.svc.RoutineRunHistory(ctx, f.routine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	skipped := slices.DeleteFunc(history, func(r RoutineRun) bool { return !r.Skipped })
+	if want := "started by a GitHub event: pull request #7 opened in Owner/Repo"; len(skipped) != 1 || skipped[0].Trigger != want || skipped[0].Status != "skipped: hourly limit" {
+		t.Errorf("skipped runs in the history = %+v, want one %q, skipped: hourly limit", skipped, want)
 	}
 }
 

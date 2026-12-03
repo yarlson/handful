@@ -11,7 +11,7 @@ import (
 func TestTheGitHubTriggersMigrationRunsAgainAndKeepsItsRows(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "handful.db")
-	old := openAt(t, path, 33)
+	old := openAt(t, path, 34)
 	old.Close()
 
 	conn, err := Open(ctx, path)
@@ -23,8 +23,8 @@ func TestTheGitHubTriggersMigrationRunsAgainAndKeepsItsRows(t *testing.T) {
 		`INSERT INTO routines (id, bot_id, name, prompt, schedule, enabled, created_at, updated_at) VALUES ('r1', 'ana', 'Digest', 'Sum up', '@daily', 1, 1, 1)`,
 		`INSERT INTO github_repos (repo, etag) VALUES ('Owner/Repo', 'W/"v1"')`,
 		`INSERT INTO github_triggers (id, routine_id, repo, category, action, filters, skip_mine, skip_bots, mark, since, created_at) VALUES ('t1', 'r1', 'Owner/Repo', 'issue', '', '[]', 1, 1, '[7]', 1, 1)`,
-		`INSERT INTO github_events (trigger_id, event_id, routine_id, outcome, started_by, created_at) VALUES ('t1', 7, 'r1', 'limit', 'a GitHub event', 1)`,
-		`PRAGMA user_version = 33`,
+		`INSERT INTO github_events (trigger_id, event_id, routine_id, outcome, created_at) VALUES ('t1', 7, 'r1', 'limit', 1)`,
+		`PRAGMA user_version = 34`,
 	} {
 		if _, err := conn.ExecContext(ctx, stmt); err != nil {
 			t.Fatalf("%s: %v", stmt, err)
@@ -34,7 +34,7 @@ func TestTheGitHubTriggersMigrationRunsAgainAndKeepsItsRows(t *testing.T) {
 
 	again, err := Open(ctx, path)
 	if err != nil {
-		t.Fatalf("open after migration 034 ran: %v", err)
+		t.Fatalf("open after migration 035 ran: %v", err)
 	}
 	defer again.Close()
 	var etag, mark string

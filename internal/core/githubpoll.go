@@ -254,13 +254,14 @@ func (p *githubPoll) handle(ctx context.Context, w githubWatch, e github.Event) 
 	}
 	startedBy := githubStartedBy(w.Repo, e)
 	if !ok {
-		return p.record(ctx, p.s.q, w, e, githubFiltered, startedBy)
+		return p.record(ctx, p.s.q, w, e, githubFiltered)
 	}
-	record := func(q *db.Queries) error { return p.record(ctx, q, w, e, githubRan, startedBy) }
+	record := func(q *db.Queries) error { return p.record(ctx, q, w, e, githubRan) }
 	_, err = p.s.startEventRun(ctx, w.RoutineID, EventTrigger{StartedBy: startedBy, LastRunBy: "a GitHub event"}, githubPayload(w.Repo, e, it), record)
 	switch {
 	case errors.Is(err, ErrTooMany):
-		return p.record(ctx, p.s.q, w, e, githubLimited, startedBy)
+		limited := func(q *db.Queries) error { return p.record(ctx, q, w, e, githubLimited) }
+		return p.s.skipEventRun(ctx, w.RoutineID, EventTrigger{StartedBy: startedBy}, limited)
 	case errors.Is(err, ErrConflict), errors.Is(err, ErrNotFound):
 		// The routine was paused or deleted during the poll.
 		return nil
@@ -329,8 +330,8 @@ func (p *githubPoll) item(ctx context.Context, repo string, e github.Event) (git
 }
 
 // record records that trigger w handled event e with outcome.
-func (p *githubPoll) record(ctx context.Context, q *db.Queries, w githubWatch, e github.Event, outcome, startedBy string) error {
-	err := q.InsertGitHubEvent(ctx, db.InsertGitHubEventParams{TriggerID: w.ID, EventID: e.ID, RoutineID: w.RoutineID, Outcome: outcome, StartedBy: startedBy, CreatedAt: p.now.UnixMilli()})
+func (p *githubPoll) record(ctx context.Context, q *db.Queries, w githubWatch, e github.Event, outcome string) error {
+	err := q.InsertGitHubEvent(ctx, db.InsertGitHubEventParams{TriggerID: w.ID, EventID: e.ID, RoutineID: w.RoutineID, Outcome: outcome, CreatedAt: p.now.UnixMilli()})
 	if err != nil {
 		return fmt.Errorf("record GitHub event %d of trigger %s: %w", e.ID, w.ID, err)
 	}

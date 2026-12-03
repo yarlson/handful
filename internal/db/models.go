@@ -68,7 +68,6 @@ type GithubEvent struct {
 	EventID   int64  `json:"event_id"`
 	RoutineID string `json:"routine_id"`
 	Outcome   string `json:"outcome"`
-	StartedBy string `json:"started_by"`
 	CreatedAt int64  `json:"created_at"`
 }
 

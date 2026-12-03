@@ -12,8 +12,8 @@
 -- (Unix ms, 0 for none), the time of its last poll and its last error ('' for none).
 -- github_events records each event that a trigger handled: it started a run ('run'), an
 -- hourly limit skipped it ('limit'), or the skips or filters dropped it ('filtered').
--- started_by is the run's "started by" words. trigger_id has no foreign key, so a skipped
--- event stays in the routine's history after its trigger is deleted.
+-- trigger_id has no foreign key, so the routine does not run or skip an event again after the
+-- trigger that handled it is deleted.
 -- Tables, not columns, so running the migration again changes nothing.
 CREATE TABLE IF NOT EXISTS github_triggers (
   id TEXT PRIMARY KEY,
@@ -44,7 +44,6 @@ CREATE TABLE IF NOT EXISTS github_events (
   event_id INTEGER NOT NULL,
   routine_id TEXT NOT NULL REFERENCES routines(id) ON DELETE CASCADE,
   outcome TEXT NOT NULL CHECK (outcome IN ('run', 'limit', 'filtered')),
-  started_by TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   PRIMARY KEY (trigger_id, event_id)
 ) STRICT;

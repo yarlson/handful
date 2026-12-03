@@ -1857,7 +1857,7 @@ func (q *Queries) InsertArtifactTag(ctx context.Context, arg InsertArtifactTagPa
 }
 
 const insertGitHubEvent = `-- name: InsertGitHubEvent :exec
-INSERT INTO github_events (trigger_id, event_id, routine_id, outcome, started_by, created_at) VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO github_events (trigger_id, event_id, routine_id, outcome, created_at) VALUES (?, ?, ?, ?, ?)
 `
 
 type InsertGitHubEventParams struct {
@@ -1865,7 +1865,6 @@ type InsertGitHubEventParams struct {
 	EventID   int64  `json:"event_id"`
 	RoutineID string `json:"routine_id"`
 	Outcome   string `json:"outcome"`
-	StartedBy string `json:"started_by"`
 	CreatedAt int64  `json:"created_at"`
 }
 
@@ -1875,7 +1874,6 @@ func (q *Queries) InsertGitHubEvent(ctx context.Context, arg InsertGitHubEventPa
 		arg.EventID,
 		arg.RoutineID,
 		arg.Outcome,
-		arg.StartedBy,
 		arg.CreatedAt,
 	)
 	return err

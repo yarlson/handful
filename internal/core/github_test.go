@@ -60,6 +60,39 @@ func TestABotsTriggerChangesPutALineInItsChat(t *testing.T) {
 	}
 }
 
+func TestABotsScheduleChangesAndDeletePutALineInItsChat(t *testing.T) {
+	ctx := context.Background()
+	svc := newTestService(t)
+	bot := newTestBot(t, svc)
+	r, err := svc.CreateRoutine(ctx, bot.ID, "Joke", "Tell a joke.", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt := "Tell a short joke."
+	for _, p := range []RoutinePatch{
+		{Schedule: new("0 8 * * *")},
+		{Schedule: new("0 8 * * *"), Prompt: &prompt},
+		{Schedule: new("0 9 * * *")},
+		{Schedule: new("")},
+	} {
+		if _, err := svc.UpdateRoutine(ctx, r.ID, p, bot.Name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := svc.DeleteRoutine(ctx, r.ID, bot.Name); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		`Added a schedule to "Joke": 0 8 * * *`,
+		`Changed the schedule of "Joke" to 0 9 * * * (was 0 8 * * *)`,
+		`Removed the schedule from "Joke": 0 9 * * *`,
+		`Deleted routine "Joke"`,
+	}
+	if got := chatTexts(t, svc, bot.ID, "routine-trigger"); !slices.Equal(got, want) {
+		t.Errorf("chat lines =\n%q\nwant\n%q", got, want)
+	}
+}
+
 func TestTwoFiltersAreListedInTheirOrder(t *testing.T) {
 	tr := GitHubTrigger{Repo: "Owner/Repo", Category: github.KindPullRequest, SkipMine: true, SkipBots: true, Filters: []GitHubFilter{
 		{Field: "base_branch", Op: "equals", Value: "main"}, {Field: "is_draft", Op: "equals", Value: "false"},

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"testing"
+	"time"
 
 	"handful/internal/core"
 )
@@ -51,6 +52,48 @@ func TestAnEventRunWaitsWhileItsBotsEarlierTurnMayNotStart(t *testing.T) {
 	}
 	if status := h.turnStatus(t, id); status != "queued" {
 		t.Fatalf("event run is %s; want queued behind Bo's room turn", status)
+	}
+}
+
+// Event runs do not count in a team's daily budget, so a bot's event run does not wait behind
+// the bot's earlier team turn that waits only for that budget.
+func TestAnEventRunStartsWhileItsBotsEarlierTurnWaitsForTheTeamsBudget(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, "reply")
+	ctx := context.Background()
+	team, _, bo, _ := h.newTeam(t)
+	h.newGoal(t, team, boardItem("Parse", "Parse it.", bo.ID, ""))
+	one := int64(1)
+	if _, err := h.svc.UpdateTeam(ctx, team.ID, core.TeamPatch{DailyBudget: &one}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMilli()
+	if _, err := h.conn.ExecContext(ctx, `INSERT INTO turns (id, bot_id, source, prompt, status, room_id, created_at, started_at) VALUES ('chat', ?, 'room', '', 'done', ?, ?, ?)`, bo.ID, team.ID, now, now); err != nil {
+		t.Fatal(err)
+	}
+	r, err := h.svc.CreateRoutine(ctx, bo.ID, "Digest", "Sum up the new issues.", "0 8 * * *")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := h.svc.RunRoutineForUser(ctx, r.ID, "Issue #12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, err := h.svc.QueuedTurnsPage(ctx, false, 0, dispatchPage)
+	if err != nil || len(queued) != 2 || queued[1].ID != id {
+		t.Fatalf("queue = %+v, %v; want Bo's work, then the event run", queued, err)
+	}
+	work := queued[0]
+
+	started, full := h.runner.startTurns(ctx, queued, map[string]bool{})
+	if started != 1 || full {
+		t.Fatalf("startTurns = %d started, full %v; want the event run started", started, full)
+	}
+	if status := h.turnStatus(t, work.ID); status != "queued" {
+		t.Fatalf("Bo's work is %s; want it queued for the team's budget", status)
+	}
+	if status := h.turnStatus(t, id); status == "queued" {
+		t.Fatal("event run is queued; want it started past Bo's work held by the budget")
 	}
 }
 

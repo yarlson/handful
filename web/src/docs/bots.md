@@ -96,7 +96,7 @@ Times are this computer's local time. When the computer's time zone changes, the
 
 The **Routines** tab shows each routine, its **Triggers** and its next run. **Add trigger** adds a **Schedule** or a **Trigger URL**: a URL that a program on this computer can call with the routine's token to start a run with text. A switch turns a routine on or off. **Run now** asks for an optional **Text for this run**, then runs the routine at once; with no text, it runs as on its schedule. **Edit** changes its name, prompt, schedule or limits. The bin deletes it. When you change a routine, the bot gets a notice. **Runs** lists the routine's newest runs that started with text, with the time, trigger, status and duration of each, and **Open run**.
 
-A run that starts with text shows as one line in the bot's chat, for example "Routine "Digest" · started by the user, with Run now · running". Its status changes in place. **Open run** shows the run's full transcript, read-only. **Stop** ends the run at once.
+A run that starts with text shows as one line in the bot's chat, for example `Routine "Digest" · started by the user, with Run now · running`. Its status changes in place. **Open run** shows the run's full transcript, read-only. **Stop** ends the run at once.
 
 - Two runs must be at least 5 minutes apart.
 - A routine queues at most one scheduled run. While a run waits for a busy bot or a usage limit, later times only move its next run.

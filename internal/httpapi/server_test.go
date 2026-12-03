@@ -686,6 +686,12 @@ func TestRunEndpointsShowAnEventRunStopItAndListItInTheHistory(t *testing.T) {
 	if rec := do(h, "GET", "/api/runs/"+id+"?after=x", "", nil); rec.Code != http.StatusBadRequest {
 		t.Fatalf("open run after x: %d; want 400", rec.Code)
 	}
+	if rec := do(h, "GET", "/api/runs/"+id+"?after=-1", "", nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("open run after -1: %d; want 400", rec.Code)
+	}
+	if rec := do(h, "GET", "/api/runs/"+id+"?after=0", "", nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `Issue #12 was opened.`) {
+		t.Fatalf("open run after 0: %d %s; want 200 with the run's message", rec.Code, rec.Body)
+	}
 	if rec := do(h, "GET", "/api/runs/missing", "", nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("open a missing run: %d; want 404", rec.Code)
 	}

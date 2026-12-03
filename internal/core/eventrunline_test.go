@@ -189,7 +189,7 @@ func TestStopCancelsAQueuedEventRunOnce(t *testing.T) {
 	}
 }
 
-func TestPausingOrDeletingARoutineMarksTheLinesOfItsQueuedRunsCancelled(t *testing.T) {
+func TestPausingOrDeletingARoutineMarksTheLinesOfAllItsQueuedRunsCancelled(t *testing.T) {
 	ctx := context.Background()
 	paused := false
 	for what, change := range map[string]func(f *eventFixture) error{
@@ -200,15 +200,21 @@ func TestPausingOrDeletingARoutineMarksTheLinesOfItsQueuedRunsCancelled(t *testi
 		"delete": func(f *eventFixture) error { return f.svc.DeleteRoutine(ctx, f.routine.ID, "") },
 	} {
 		f := newEventFixture(t)
-		id, err := f.svc.RunRoutineForUser(ctx, f.routine.ID, "event")
-		if err != nil {
-			t.Fatal(err)
+		var ids []string
+		for _, text := range []string{"first event", "second event"} {
+			id, err := f.svc.RunRoutineForUser(ctx, f.routine.ID, text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids = append(ids, id)
 		}
 		if err := change(f); err != nil {
 			t.Fatalf("%s: %v", what, err)
 		}
-		if got := lineOf(t, f.svc, id); got.Status != "cancelled" || !got.Ended {
-			t.Fatalf("%s: line = %+v; want cancelled", what, got)
+		for _, id := range ids {
+			if got := lineOf(t, f.svc, id); got.Status != "cancelled" || !got.Ended {
+				t.Fatalf("%s: line of run %s = %+v; want cancelled", what, id, got)
+			}
 		}
 	}
 }

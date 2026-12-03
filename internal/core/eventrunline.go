@@ -38,16 +38,19 @@ func (r runState) words() string {
 	case StopBudget:
 		return "stopped at the spending limit"
 	}
-	switch {
-	case r.status == "interrupted" && (r.errText == ServerStopped || r.errText == serverRestarted):
+	if r.status == "interrupted" && (r.errText == ServerStopped || r.errText == serverRestarted) {
 		return "failed"
-	case r.status == "interrupted":
+	}
+	if r.status == "interrupted" {
 		return "cancelled"
-	case r.status == "running" && r.pending > 0:
+	}
+	if r.status == "running" && r.pending > 0 {
 		return "waiting for your approval"
-	case r.status == "done" && r.refused == 1:
-		return "done with 1 action not approved"
-	case r.status == "done" && r.refused > 1:
+	}
+	if r.status == "done" && r.refused > 0 {
+		if r.refused == 1 {
+			return "done with 1 action not approved"
+		}
 		return fmt.Sprintf("done with %d actions not approved", r.refused)
 	}
 	return r.status
@@ -106,13 +109,14 @@ func (s *Service) noteEventRun(ctx context.Context, id string) error {
 	s.runLines.Lock()
 	defer s.runLines.Unlock()
 	cur, err := s.q.GetEntry(ctx, id)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	if errors.Is(err, sql.ErrNoRows) {
 		_, err = s.appendEntryWithID(ctx, id, row.BotID, KindEvent, "", line)
 		return err
-	case err != nil:
+	}
+	if err != nil {
 		return fmt.Errorf("get the line of event run %s: %w", id, err)
-	case cur.Body == string(raw):
+	}
+	if cur.Body == string(raw) {
 		return nil
 	}
 	_, err = s.UpdateEntry(ctx, id, line)

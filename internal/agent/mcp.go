@@ -644,10 +644,9 @@ func (c routineCall) owned() error {
 
 func (c routineCall) describe(r core.Routine) string {
 	next := "paused"
-	switch {
-	case r.Enabled && r.NextRunAt != nil:
+	if r.Enabled && r.NextRunAt != nil {
 		next = "next run " + time.UnixMilli(*r.NextRunAt).In(c.svc.Location()).Format("Mon Jan 2 15:04 MST")
-	case r.Enabled && r.Schedule == "":
+	} else if r.Enabled && r.Schedule == "" {
 		next = "runs only on Run now"
 	}
 	if last := lastRun(r, c.svc.Location()); last != "" {

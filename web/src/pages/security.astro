@@ -23,6 +23,9 @@ const code = "rounded bg-fill px-1 py-0.5 font-mono text-[0.875em]";
 				<span class={term}>Claude Code's own traffic.</span> Each turn runs the Claude Code CLI. It sends your prompts, what the bot's tools return and the model's answers to Anthropic, with the account that you signed in with. The terms of that account apply. Handful does not read or store that login.
 			</li>
 			<li>
+				<span class={term}>Codex and Antigravity traffic.</span> A turn of a bot on Codex runs the Codex ACP adapter and Codex, which send your prompts, what the bot's tools return and the model's answers to OpenAI. A turn of a bot on Antigravity runs the Antigravity CLI, which sends them to Google. Each uses the account that you signed in with.
+			</li>
+			<li>
 				<span class={term}>One update check a day.</span> The Mac app looks for a new release on GitHub once a day and installs it only when you say so. A copy built from source only tells you that a release is out. To turn the check off, put <code class={code}>"updates": &#123;"autoCheck": false&#125;</code> in <code class={code}>~/.handful/config.json</code>, or set <code class={code}>HANDFUL_NO_UPDATE_CHECK=1</code> for a copy built from source.
 			</li>
 			<li>
@@ -59,7 +62,7 @@ const code = "rounded bg-fill px-1 py-0.5 font-mono text-[0.875em]";
 			<li>It listens on loopback only, and it rejects requests from other hosts and other web origins.</li>
 			<li>Every write to the local API needs a key that Handful keeps in <code class={code}>~/.handful/ui-key</code>. The key stops code that does not know about it. Bots run as your user and can read the key, so it does not stop a bot, or a script that a command you approve runs, that sets out to use it.</li>
 			<li>Bots run as your user. A command that you approve can do anything that you can do, so read each card. Commits, pull requests and comments that a bot makes come from your accounts.</li>
-			<li>Bots are not isolated from each other. Reading files needs no approval and has no path limit. Claude Code's file tools skip Handful's own secrets: the key, the connector tokens and the database. An approved Bash command can still read them.</li>
+			<li>Bots are not isolated from each other. Reading files needs no approval and has no path limit. Claude Code's file tools skip Handful's own secrets: the key, the connector tokens and the database. An approved Bash command can still read them. A bot on Antigravity asks before it reads a file outside its folder, and Handful refuses its file reads of these secrets. A bot on Codex runs its commands in a sandbox that cannot read them. A command that you approve to run outside the sandbox, or that your own Codex rules let run outside it, can.</li>
 			<li>A team keeps its members' work in one place. It is not a security boundary.</li>
 		</ul>
 

@@ -690,8 +690,16 @@ func filteredToday(n int64) string {
 	return fmt.Sprintf("%d events filtered out today", n)
 }
 
+// schedule returns the schedule of the call, where none means no schedule.
+func (in routineInput) schedule() string {
+	if in.Schedule == "none" {
+		return ""
+	}
+	return in.Schedule
+}
+
 func (c routineCall) create() (*mcp.CallToolResult, any, error) {
-	r, err := c.svc.CreateRoutine(c.ctx, c.rc.BotID, c.in.Name, c.in.Prompt, c.in.Schedule)
+	r, err := c.svc.CreateRoutine(c.ctx, c.rc.BotID, c.in.Name, c.in.Prompt, c.in.schedule())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -709,10 +717,8 @@ func (c routineCall) update() (*mcp.CallToolResult, any, error) {
 	if c.in.Prompt != "" {
 		p.Prompt = &c.in.Prompt
 	}
-	if c.in.Schedule == "none" {
-		p.Schedule = new("")
-	} else if c.in.Schedule != "" {
-		p.Schedule = &c.in.Schedule
+	if c.in.Schedule != "" {
+		p.Schedule = new(c.in.schedule())
 	}
 	r, err := c.svc.UpdateRoutine(c.ctx, c.in.ID, p, c.rc.BotName)
 	if err != nil {

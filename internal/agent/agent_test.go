@@ -4067,7 +4067,7 @@ func TestUpdateRoutineToolEditsPausesResumesAndDeletesOwnRoutines(t *testing.T) 
 	}
 	call(map[string]any{"action": "update", "id": r.ID, "schedule": "none"}, false, `"Riddle" (id `+r.ID+`, schedule "", runs only on Run now)`)
 	call(map[string]any{"action": "update", "id": r.ID, "schedule": "0 7 * * *"}, false, `schedule "0 7 * * *", next run`)
-	text, isErr := callText(t, cs, "update_routine", map[string]any{"action": "create", "name": "Ad hoc", "prompt": "Check the inbox."})
+	text, isErr := callText(t, cs, "update_routine", map[string]any{"action": "create", "name": "Ad hoc", "prompt": "Check the inbox.", "schedule": "none"})
 	adHoc := regexp.MustCompile(`id (\S+),`).FindStringSubmatch(text)
 	if isErr || adHoc == nil || !strings.Contains(text, `Created routine "Ad hoc" (id `+adHoc[1]+`, schedule "", runs only on Run now).`) {
 		t.Fatalf("create without a schedule = %q (error %v); want a routine that runs only on Run now", text, isErr)
@@ -4078,6 +4078,17 @@ func TestUpdateRoutineToolEditsPausesResumesAndDeletesOwnRoutines(t *testing.T) 
 	call(map[string]any{"action": "delete", "id": r.ID}, true, "")
 	call(map[string]any{"action": "list"}, false, "No routines.")
 	call(map[string]any{"action": "rename"}, true, "action must be create, update, pause, resume, delete, run_now, list, add_github_trigger or remove_github_trigger")
+
+	want := []string{
+		`Changed the schedule of "Pun" to 0 7 * * * (was 0 8 * * *)`,
+		`Removed the schedule from "Riddle": 0 7 * * *`,
+		`Added a schedule to "Riddle": 0 7 * * *`,
+		`Deleted routine "Ad hoc"`,
+		`Deleted routine "Riddle"`,
+	}
+	if got := triggerLines(t, h, bot.ID); !slices.Equal(got, want) {
+		t.Errorf("chat lines = %q, want %q", got, want)
+	}
 }
 
 func TestSystemPromptSaysWhichRoutinesRunOnlyOnRunNow(t *testing.T) {

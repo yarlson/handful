@@ -275,13 +275,34 @@ func (s *Service) UpdateRoutine(ctx context.Context, id string, p RoutinePatch, 
 	}
 	updated := toRoutine(row, limits)
 	updated.TriggerURL, updated.GitHubTriggers = cur.TriggerURL, cur.GitHubTriggers
-	if changed := routineChanges(cur, updated); byBot == "" && len(changed) > 0 {
-		text := fmt.Sprintf("The user changed routine %q: %s.", cur.Name, strings.Join(changed, ", "))
-		if err := s.noticeRoutine(ctx, cur.BotID, "routine-updated", text); err != nil {
-			return Routine{}, err
-		}
+	return updated, s.noteRoutineChange(ctx, cur, updated, byBot)
+}
+
+// noteRoutineChange tells the bot of routine cur what the user changed in it. When bot byBot
+// made the change, the bot's chat gets a line only for a changed schedule, which is a trigger.
+func (s *Service) noteRoutineChange(ctx context.Context, cur, updated Routine, byBot string) error {
+	if byBot != "" {
+		return s.noteTriggerChange(ctx, cur, byBot, scheduleChange(cur.Schedule, updated))
 	}
-	return updated, nil
+	changed := routineChanges(cur, updated)
+	if len(changed) == 0 {
+		return nil
+	}
+	return s.noticeRoutine(ctx, cur.BotID, "routine-updated", fmt.Sprintf("The user changed routine %q: %s.", cur.Name, strings.Join(changed, ", ")))
+}
+
+// scheduleChange words how routine r's schedule changed from old, or returns "" when it did not.
+func scheduleChange(old string, r Routine) string {
+	if old == r.Schedule {
+		return ""
+	}
+	if old == "" {
+		return fmt.Sprintf("Added a schedule to %q: %s", r.Name, r.Schedule)
+	}
+	if r.Schedule == "" {
+		return fmt.Sprintf("Removed the schedule from %q: %s", r.Name, old)
+	}
+	return fmt.Sprintf("Changed the schedule of %q to %s (was %s)", r.Name, r.Schedule, old)
 }
 
 // applyTo returns cur's name, prompt, schedule and enabled state with the patch's values in
@@ -369,8 +390,8 @@ func (s *Service) noticeRoutine(ctx context.Context, botID, kind, text string) e
 	return nil
 }
 
-// DeleteRoutine deletes a routine. byBot names the bot that deleted it; empty
-// means the user, and then the routine's bot gets a notice.
+// DeleteRoutine deletes a routine and its triggers. byBot names the bot that deleted it, which
+// then gets a line in its chat; empty means the user, and then the routine's bot gets a notice.
 func (s *Service) DeleteRoutine(ctx context.Context, id, byBot string) error {
 	cur, err := s.GetRoutine(ctx, id)
 	if err != nil {
@@ -399,7 +420,7 @@ func (s *Service) DeleteRoutine(ctx context.Context, id, byBot string) error {
 	if byBot == "" {
 		return s.noticeRoutine(ctx, cur.BotID, "routine-deleted", fmt.Sprintf("The user deleted routine %q.", cur.Name))
 	}
-	return nil
+	return s.noteTriggerChange(ctx, cur, byBot, fmt.Sprintf("Deleted routine %q", cur.Name))
 }
 
 // RunRoutineNow queues one on-demand run of the routine and records it as

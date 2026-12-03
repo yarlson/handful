@@ -180,9 +180,9 @@ func (s *Service) AddGitHubTrigger(ctx context.Context, routineID string, spec G
 }
 
 // noteTriggerChange puts text in the chat of routine r's bot when bot byBot changed a trigger
-// of r.
+// of r. An empty text puts no line.
 func (s *Service) noteTriggerChange(ctx context.Context, r Routine, byBot, text string) error {
-	if byBot == "" {
+	if byBot == "" || text == "" {
 		return nil
 	}
 	_, err := s.AppendEntry(ctx, r.BotID, KindEvent, "", map[string]string{"type": "routine-trigger", "text": text})

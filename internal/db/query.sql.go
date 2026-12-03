@@ -2680,18 +2680,26 @@ func (q *Queries) ListArtifactTags(ctx context.Context, artifactID string) ([]st
 }
 
 const listBotEngines = `-- name: ListBotEngines :many
-SELECT bot_id, engine FROM bot_engines
+SELECT b.id AS bot_id, CAST(COALESCE(e.engine, 'claude') AS TEXT) AS engine
+FROM bots b LEFT JOIN bot_engines e ON e.bot_id = b.id
+WHERE b.kind = 'agent'
 `
 
-func (q *Queries) ListBotEngines(ctx context.Context) ([]BotEngine, error) {
+type ListBotEnginesRow struct {
+	BotID  string `json:"bot_id"`
+	Engine string `json:"engine"`
+}
+
+// The engine of every bot, Claude Code where none is stored. Rooms have none.
+func (q *Queries) ListBotEngines(ctx context.Context) ([]ListBotEnginesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listBotEngines)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []BotEngine
+	var items []ListBotEnginesRow
 	for rows.Next() {
-		var i BotEngine
+		var i ListBotEnginesRow
 		if err := rows.Scan(&i.BotID, &i.Engine); err != nil {
 			return nil, err
 		}

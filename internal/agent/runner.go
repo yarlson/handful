@@ -706,7 +706,7 @@ func engineReady(bot core.Bot) error {
 	if bot.Engine == core.EngineClaude {
 		return nil
 	}
-	return fmt.Errorf("%s runs on %s, which Handful can't run yet. Switch its engine to Claude Code in its Settings tab.", bot.Name, core.EngineName(bot.Engine))
+	return fmt.Errorf("%s runs on %s, which Handful can't run yet; switch its engine to Claude Code in its Settings tab", bot.Name, core.EngineName(bot.Engine))
 }
 
 func (r *Runner) execute(ctx context.Context, t core.Turn) {

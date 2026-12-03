@@ -51,8 +51,8 @@ func TestATurnOfABotOnAnEngineNotBuiltYetFailsAtOnce(t *testing.T) {
 	ctx := context.Background()
 	h.start(t)
 	for _, c := range []struct{ engine, want string }{
-		{core.EngineCodex, "Coder runs on Codex, which Handful can't run yet. Switch its engine to Claude Code in its Settings tab."},
-		{core.EngineAntigravity, "Glider runs on Antigravity, which Handful can't run yet. Switch its engine to Claude Code in its Settings tab."},
+		{core.EngineCodex, "Coder runs on Codex, which Handful can't run yet; switch its engine to Claude Code in its Settings tab"},
+		{core.EngineAntigravity, "Glider runs on Antigravity, which Handful can't run yet; switch its engine to Claude Code in its Settings tab"},
 	} {
 		name := map[string]string{core.EngineCodex: "Coder", core.EngineAntigravity: "Glider"}[c.engine]
 		bot, err := h.svc.CreateBotWithSettings(ctx, name, "", "", "", c.engine)

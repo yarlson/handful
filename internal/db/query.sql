@@ -1085,7 +1085,10 @@ ON CONFLICT (bot_id) DO UPDATE SET engine = excluded.engine;
 SELECT engine FROM bot_engines WHERE bot_id = ?;
 
 -- name: ListBotEngines :many
-SELECT * FROM bot_engines;
+-- The engine of every bot, Claude Code where none is stored. Rooms have none.
+SELECT b.id AS bot_id, CAST(COALESCE(e.engine, 'claude') AS TEXT) AS engine
+FROM bots b LEFT JOIN bot_engines e ON e.bot_id = b.id
+WHERE b.kind = 'agent';
 
 -- name: ClearBotRoomSessions :exec
 UPDATE room_members SET claude_session_id = '' WHERE bot_id = ?;

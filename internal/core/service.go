@@ -4,7 +4,6 @@
 package core
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -411,13 +410,9 @@ func (s *Service) ListBots(ctx context.Context) ([]Bot, error) {
 	for _, h := range hues {
 		hueOf[h.BotID] = h.Hue
 	}
-	engines, err := s.q.ListBotEngines(ctx)
+	engineOf, err := s.engines(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list bot engines: %w", err)
-	}
-	engineOf := map[string]string{}
-	for _, e := range engines {
-		engineOf[e.BotID] = e.Engine
+		return nil, err
 	}
 	bots := make([]Bot, 0, len(rows))
 	for _, r := range rows {
@@ -427,10 +422,7 @@ func (s *Service) ListBots(ctx context.Context) ([]Bot, error) {
 			b.Team = toTeam(row, reviewerOf[b.ID], b.Members)
 		}
 		b.Attention, b.OpenQuestions, b.IncomingHandoffs = attention[b.ID], open[b.ID], incoming[b.ID]
-		b.Hue = hueOf[b.ID]
-		if !b.IsRoom() {
-			b.Engine = cmp.Or(engineOf[b.ID], EngineClaude)
-		}
+		b.Hue, b.Engine = hueOf[b.ID], engineOf[b.ID]
 		if b.Instructions, err = s.instructionsOf(b); err != nil {
 			return nil, err
 		}
@@ -529,14 +521,10 @@ func (s *Service) UpdateBotSettings(ctx context.Context, id string, p BotPatch) 
 	if err != nil {
 		return Bot{}, err
 	}
-	if bot.IsRoom() && (p.Model != nil || p.Effort != nil) {
-		return Bot{}, invalid("Rooms have no model; set it on the bot.")
-	}
-	if bot.IsRoom() && p.Hue != nil {
-		return Bot{}, invalid("Rooms and teams have no colour to choose; set it on a bot.")
-	}
-	if bot.IsRoom() && p.Engine != nil {
-		return Bot{}, invalid("Rooms and teams have no engine; set it on a bot.")
+	if bot.IsRoom() {
+		if err := p.roomError(); err != nil {
+			return Bot{}, err
+		}
 	}
 	next, err := p.apply(bot)
 	if err != nil {
@@ -598,6 +586,20 @@ func storeHue(ctx context.Context, q *db.Queries, id, old, hue string) error {
 	}
 	if err := q.SetBotHue(ctx, db.SetBotHueParams{BotID: id, Hue: hue}); err != nil {
 		return fmt.Errorf("set the colour of bot %s: %w", id, err)
+	}
+	return nil
+}
+
+// roomError is why a room can't take the patch, or nil: a room has a name and a purpose only.
+func (p BotPatch) roomError() error {
+	if p.Model != nil || p.Effort != nil {
+		return invalid("Rooms have no model; set it on the bot.")
+	}
+	if p.Hue != nil {
+		return invalid("Rooms and teams have no colour to choose; set it on a bot.")
+	}
+	if p.Engine != nil {
+		return invalid("Rooms and teams have no engine; set it on a bot.")
 	}
 	return nil
 }

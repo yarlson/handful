@@ -105,7 +105,7 @@ func TestEnginesSayWhichProgramsTheServerFinds(t *testing.T) {
 	} {
 		h, _, _ := settingsHandler(t, "", c.change)
 		rec := do(h, "GET", "/api/engines", "", nil)
-		if got := string(rec.Body.Bytes()); rec.Code != http.StatusOK || got != c.want+"\n" {
+		if got := rec.Body.String(); rec.Code != http.StatusOK || got != c.want+"\n" {
 			t.Errorf("%s: GET /api/engines = %d %s; want %s", c.name, rec.Code, got, c.want)
 		}
 	}

@@ -46,6 +46,19 @@ func (s *Service) engineOf(ctx context.Context, id string) (string, error) {
 	return engine, nil
 }
 
+// engines maps each bot to its engine; rooms and teams are not in it.
+func (s *Service) engines(ctx context.Context) (map[string]string, error) {
+	rows, err := s.q.ListBotEngines(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list bot engines: %w", err)
+	}
+	engineOf := make(map[string]string, len(rows))
+	for _, r := range rows {
+		engineOf[r.BotID] = r.Engine
+	}
+	return engineOf, nil
+}
+
 // storeEngine saves a bot's engine when it changed, and ends the bot's
 // sessions in its chat, its rooms and its steps, so that its next turn
 // starts a new session on the new engine.

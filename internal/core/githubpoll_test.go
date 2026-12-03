@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"handful/internal/db"
 	"handful/internal/github"
 )
 
@@ -954,7 +953,7 @@ func TestEveryWatchedRepositoryIsReadInOnePoll(t *testing.T) {
 
 func TestReadingReachesTheLastReadEventOrTheStart(t *testing.T) {
 	since := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
-	w := githubWatch{ListPolledGitHubTriggersRow: db.ListPolledGitHubTriggersRow{AfterID: 1000, Since: since.UnixMilli()}}
+	w := githubWatch{AfterID: 1000, Since: since.UnixMilli()}
 	cases := []struct {
 		name  string
 		event github.Event

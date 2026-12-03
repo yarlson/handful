@@ -62,6 +62,10 @@ test("routine calls go to the server's routes with their bodies", async () => {
   await api.createRoutine("b1", { name: "Standup", prompt: "Sum up.", schedule: "@daily" })
   await api.updateRoutine("r1", { schedule: "@every 2h" })
   await api.updateRoutine("r1", { enabled: false })
+  await api.updateRoutine("r1", { limits: { maxTurns: 20, maxBudgetUsd: 1.5, allowGrants: true } })
+  await api.runRoutine("r1")
+  await api.runRoutine("r1", "  \n")
+  await api.runRoutine("r1", "Issue #12 was opened.\n")
   assert.deepEqual(calls, [
     {
       method: "POST",
@@ -70,6 +74,14 @@ test("routine calls go to the server's routes with their bodies", async () => {
     },
     { method: "PATCH", url: "/api/routines/r1", body: { schedule: "@every 2h" } },
     { method: "PATCH", url: "/api/routines/r1", body: { enabled: false } },
+    {
+      method: "PATCH",
+      url: "/api/routines/r1",
+      body: { limits: { maxTurns: 20, maxBudgetUsd: 1.5, allowGrants: true } },
+    },
+    { method: "POST", url: "/api/routines/r1/run", body: {} },
+    { method: "POST", url: "/api/routines/r1/run", body: {} },
+    { method: "POST", url: "/api/routines/r1/run", body: { text: "Issue #12 was opened.\n" } },
   ])
 })
 

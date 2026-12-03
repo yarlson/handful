@@ -412,6 +412,10 @@ func TestUserEditsOfARoutineNoticeItsBotButTheBotsOwnEditsDoNot(t *testing.T) {
 	if _, err := svc.UpdateRoutine(ctx, r.ID, RoutinePatch{Prompt: &prompt, Schedule: &schedule}, ""); err != nil {
 		t.Fatal(err)
 	}
+	// A save that changes nothing tells the bot nothing.
+	if _, err := svc.UpdateRoutine(ctx, r.ID, RoutinePatch{Prompt: &prompt, Schedule: &schedule}, ""); err != nil {
+		t.Fatal(err)
+	}
 	if err := svc.DeleteRoutine(ctx, r.ID, ""); err != nil {
 		t.Fatal(err)
 	}

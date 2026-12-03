@@ -950,6 +950,21 @@ func inboxBlock(msgs []core.InboxMessage) string {
 	return b.String()
 }
 
+// eventRunNotes tells the bot's main session how its routines' event runs ended since its last
+// turn: the routine, what started the run and the status, never the run's text or output.
+func eventRunNotes(ends []core.EventRunEnd) string {
+	if len(ends) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("<event_runs>\nEvent runs of your routines that ended since your last turn here. Each ran in a session of its own, so this session did not see its work.\n")
+	for _, e := range ends {
+		fmt.Fprintf(&b, "- Routine %q (id %s), started by %s: %s\n", e.RoutineName, e.RoutineID, e.StartedBy, e.Status)
+	}
+	b.WriteString("</event_runs>\n\n")
+	return b.String()
+}
+
 // heldText keeps a bot's message inside its entry in <held_agent_messages>:
 // closing tags are escaped and later lines are indented, so the text can
 // neither end the block nor start an entry of its own.

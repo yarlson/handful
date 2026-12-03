@@ -34,6 +34,8 @@ type Routine struct {
 	// or bot "<name>"; empty for a run recorded before it was tracked.
 	LastRunBy string `json:"lastRunBy"`
 	CreatedAt int64  `json:"createdAt"`
+	// Limits bound each event run of the routine.
+	Limits RoutineLimits `json:"limits"`
 }
 
 // RoutinePatch changes a routine. A nil field keeps its value.
@@ -42,6 +44,7 @@ type RoutinePatch struct {
 	Prompt   *string
 	Schedule *string
 	Enabled  *bool
+	Limits   *RoutineLimits
 }
 
 func nullableMs(v sql.NullInt64) *int64 {
@@ -51,8 +54,8 @@ func nullableMs(v sql.NullInt64) *int64 {
 	return &v.Int64
 }
 
-func toRoutine(r db.Routine) Routine {
-	return Routine{ID: r.ID, BotID: r.BotID, Name: r.Name, Prompt: r.Prompt, Schedule: r.Schedule, Enabled: r.Enabled == 1, NextRunAt: nullableMs(r.NextRunAt), LastRunAt: nullableMs(r.LastRunAt), LastRunBy: r.LastRunBy.String, CreatedAt: r.CreatedAt}
+func toRoutine(r db.Routine, limits RoutineLimits) Routine {
+	return Routine{ID: r.ID, BotID: r.BotID, Name: r.Name, Prompt: r.Prompt, Schedule: r.Schedule, Enabled: r.Enabled == 1, NextRunAt: nullableMs(r.NextRunAt), LastRunAt: nullableMs(r.LastRunAt), LastRunBy: r.LastRunBy.String, CreatedAt: r.CreatedAt, Limits: limits}
 }
 
 var cronParser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
@@ -133,7 +136,7 @@ func (s *Service) CreateRoutine(ctx context.Context, botID, name, prompt, schedu
 	if err != nil {
 		return Routine{}, fmt.Errorf("create routine %q for bot %s: %w", name, botID, err)
 	}
-	r := toRoutine(row)
+	r := toRoutine(row, defaultLimits)
 	if _, err := s.AppendEntry(ctx, botID, KindEvent, "", map[string]string{"type": "routine-created", "text": fmt.Sprintf("Created routine %q (%s)", r.Name, r.Schedule)}); err != nil {
 		return Routine{}, err
 	}
@@ -148,7 +151,11 @@ func (s *Service) GetRoutine(ctx context.Context, id string) (Routine, error) {
 	if err != nil {
 		return Routine{}, fmt.Errorf("get routine %s: %w", id, err)
 	}
-	return toRoutine(row), nil
+	limits, err := s.routineLimits(ctx, id)
+	if err != nil {
+		return Routine{}, err
+	}
+	return toRoutine(row, limits), nil
 }
 
 func (s *Service) ListRoutines(ctx context.Context, botID string) ([]Routine, error) {
@@ -156,9 +163,21 @@ func (s *Service) ListRoutines(ctx context.Context, botID string) ([]Routine, er
 	if err != nil {
 		return nil, fmt.Errorf("list routines of bot %s: %w", botID, err)
 	}
+	set, err := s.q.ListRoutineLimitsOfBot(ctx, botID)
+	if err != nil {
+		return nil, fmt.Errorf("list the routine limits of bot %s: %w", botID, err)
+	}
+	limits := make(map[string]RoutineLimits, len(set))
+	for _, l := range set {
+		limits[l.RoutineID] = toLimits(l)
+	}
 	out := make([]Routine, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, toRoutine(r))
+		l, ok := limits[r.ID]
+		if !ok {
+			l = defaultLimits
+		}
+		out = append(out, toRoutine(r, l))
 	}
 	return out, nil
 }
@@ -173,6 +192,13 @@ func (s *Service) UpdateRoutine(ctx context.Context, id string, p RoutinePatch, 
 	name, prompt, schedule, enabled := p.applyTo(cur)
 	name, prompt, err = validateRoutineText(name, prompt)
 	if err != nil {
+		return Routine{}, err
+	}
+	limits := cur.Limits
+	if p.Limits != nil {
+		limits = *p.Limits
+	}
+	if err := limits.check(); err != nil {
 		return Routine{}, err
 	}
 	// The spacing check ran when the schedule was saved. Running it again for another change
@@ -191,17 +217,18 @@ func (s *Service) UpdateRoutine(ctx context.Context, id string, p RoutinePatch, 
 		enabledInt = 1
 		next = sql.NullInt64{Int64: sched.Next(s.now()).UnixMilli(), Valid: true}
 	}
-	row, err := s.storeRoutine(ctx, db.UpdateRoutineParams{Name: name, Prompt: prompt, Schedule: schedule, Enabled: enabledInt, NextRunAt: next, UpdatedAt: s.nowMs(), ID: id})
+	row, err := s.storeRoutine(ctx, db.UpdateRoutineParams{Name: name, Prompt: prompt, Schedule: schedule, Enabled: enabledInt, NextRunAt: next, UpdatedAt: s.nowMs(), ID: id}, limits)
 	if err != nil {
 		return Routine{}, err
 	}
-	if changed := routineChanges(cur, toRoutine(row)); byBot == "" && len(changed) > 0 {
+	updated := toRoutine(row, limits)
+	if changed := routineChanges(cur, updated); byBot == "" && len(changed) > 0 {
 		text := fmt.Sprintf("The user changed routine %q: %s.", cur.Name, strings.Join(changed, ", "))
 		if err := s.noticeRoutine(ctx, cur.BotID, "routine-updated", text); err != nil {
 			return Routine{}, err
 		}
 	}
-	return toRoutine(row), nil
+	return updated, nil
 }
 
 // applyTo returns cur's name, prompt, schedule and enabled state with the patch's values in
@@ -223,8 +250,9 @@ func (p RoutinePatch) applyTo(cur Routine) (name, prompt, schedule string, enabl
 	return name, prompt, schedule, enabled
 }
 
-// storeRoutine saves a changed routine and ends its queued runs, which hold its old version.
-func (s *Service) storeRoutine(ctx context.Context, arg db.UpdateRoutineParams) (db.Routine, error) {
+// storeRoutine saves a changed routine with its limits and ends its queued runs, which hold its
+// old version.
+func (s *Service) storeRoutine(ctx context.Context, arg db.UpdateRoutineParams, limits RoutineLimits) (db.Routine, error) {
 	var row db.Routine
 	err := s.inTx(ctx, func(q *db.Queries) (err error) {
 		if err := s.cancelRoutineRuns(ctx, q, arg.ID, "the routine changed"); err != nil {
@@ -232,6 +260,10 @@ func (s *Service) storeRoutine(ctx context.Context, arg db.UpdateRoutineParams) 
 		}
 		if row, err = q.UpdateRoutine(ctx, arg); err != nil {
 			return fmt.Errorf("update routine %s: %w", arg.ID, err)
+		}
+		err = q.SetRoutineLimits(ctx, db.SetRoutineLimitsParams{RoutineID: arg.ID, MaxTurns: limits.MaxTurns, MaxBudgetUsd: limits.MaxBudgetUSD, AllowGrants: boolInt(limits.AllowGrants)})
+		if err != nil {
+			return fmt.Errorf("set the limits of routine %s: %w", arg.ID, err)
 		}
 		return nil
 	})
@@ -252,6 +284,9 @@ func routineChanges(old, cur Routine) []string {
 	}
 	if old.Enabled != cur.Enabled {
 		changed = append(changed, map[bool]string{true: "resumed", false: "paused"}[cur.Enabled])
+	}
+	if old.Limits != cur.Limits {
+		changed = append(changed, "limits of event runs")
 	}
 	return changed
 }
@@ -371,7 +406,7 @@ func (s *Service) FireDueRoutines(ctx context.Context) (int, error) {
 	}
 	fired := 0
 	for _, row := range rows {
-		ok, err := s.fireRoutine(ctx, toRoutine(row), now)
+		ok, err := s.fireRoutine(ctx, toRoutine(row, defaultLimits), now)
 		if err != nil {
 			return fired, err
 		}

@@ -35,6 +35,8 @@ type runContext struct {
 	// UserChat says the user's own message to the bot, in its own chat, started the turn.
 	UserChat bool
 	Post     core.PostMeta // the model and effort of the run, for its posts
+	// Event is the event run of the token's process: it gets only eventTools. nil for other runs.
+	Event *core.EventRun
 }
 
 // actor is who acts on a team's board in this run.
@@ -298,9 +300,15 @@ func newToolServer(svc *core.Service, current func() (runContext, bool), meta fu
 	s := mcp.NewServer(&mcp.Implementation{Name: mcpServerName, Version: "1"}, nil)
 	h := tools{svc: svc, meta: meta}
 	addRunTool(s, current, &mcp.Tool{Name: "send_to_user", Description: "Send a message to the user, with images or videos if you attach files. This is the only output the user sees. During a turn in a room, it posts into the room for everyone."}, h.sendToUser)
+	addRunTool(s, current, &mcp.Tool{Name: "recall_memory", Description: "Search your durable memory and the shared user memory for facts that are not in your prompt."}, h.recallMemory)
+	addRunTool(s, current, &mcp.Tool{Name: "approve", Description: "Internal: asks the user to approve a tool call."}, h.approve)
+	// Text from outside Handful steers an event run, so it gets no tool whose change outlives
+	// the run or reaches another bot.
+	if rc, ok := current(); ok && rc.Event != nil {
+		return s
+	}
 	addRunTool(s, current, &mcp.Tool{Name: "send_to_agent", Description: sendToAgentDescription(inTeam(svc, current))}, h.sendToAgent)
 	addRunTool(s, current, &mcp.Tool{Name: "read_room", Description: "Read the latest messages of a room you are in, oldest first, with the files they carry. Each line starts with the message's #seq; pass the oldest one as before_seq to read further back. Reading does not change what your next room turn shows as new."}, h.readRoom)
-	addRunTool(s, current, &mcp.Tool{Name: "recall_memory", Description: "Search your durable memory and the shared user memory for facts that are not in your prompt."}, h.recallMemory)
 	addRunTool(s, current, &mcp.Tool{Name: "update_memory", Description: fmt.Sprintf("Save a durable fact (write), replace one (write with replaces) or drop one by its exact text (forget). A fact is one sentence of at most %d characters; keep long lists in a file in your working directory. Save without asking and mention it only in passing.", core.MaxFactLen)}, h.updateMemory)
 	addRunTool(s, current, &mcp.Tool{Name: "update_routine", Description: "Create, change, pause, resume, delete, run or list your routines: saved prompts that run on a schedule, even while the user is away."}, h.updateRoutine)
 	addRunTool(s, current, &mcp.Tool{Name: "update_skill", Description: "Save, rewrite, delete or list reusable skills (SKILL.md recipes). A skill is shared by all of the user's bots (scope user, the default), or only yours (scope agent); your own skill wins over a shared one with the same id. A skill has no trigger; use a routine for scheduled work."}, h.updateSkill)
@@ -312,7 +320,6 @@ func newToolServer(svc *core.Service, current func() (runContext, bool), meta fu
 	if isBuilder(svc, current) {
 		addRunTool(s, current, &mcp.Tool{Name: core.ToolCreateSetup, Description: createSetupDescription}, h.createSetup)
 	}
-	addRunTool(s, current, &mcp.Tool{Name: "approve", Description: "Internal: asks the user to approve a tool call."}, h.approve)
 	return s
 }
 
@@ -575,7 +582,7 @@ func (t tools) approve(ctx context.Context, rc runContext, in map[string]any) (*
 	}
 	allowed := false
 	if !reviewing {
-		allowed, reason, err = t.svc.RequestApproval(ctx, core.ApprovalRequest{BotID: rc.BotID, BotName: rc.BotName, TranscriptID: rc.transcript(), TurnID: rc.TurnID, Tool: tool, Input: input})
+		allowed, reason, err = t.svc.RequestApproval(ctx, core.ApprovalRequest{BotID: rc.BotID, BotName: rc.BotName, TranscriptID: rc.transcript(), TurnID: rc.TurnID, Tool: tool, Input: input, Event: rc.Event})
 		if err != nil {
 			return nil, nil, err
 		}

@@ -621,6 +621,49 @@ func TestPatchRoutineTellsTheBotWhatTheUserChanged(t *testing.T) {
 	}
 }
 
+func TestRoutineEndpointsSetLimitsAndRunNowWithText(t *testing.T) {
+	h, svc := newTestHandler(t)
+	ctx := context.Background()
+	bot, err := svc.CreateBot(ctx, "Standup", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := svc.CreateRoutine(ctx, bot.ID, "Daily", "Summarize yesterday.", "17 9 * * 1-5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/routines/" + r.ID
+	rec := do(h, "PATCH", path, `{"limits":{"maxTurns":20,"maxBudgetUsd":1.5,"allowGrants":true}}`, jsonHeader)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"limits":{"maxTurns":20,"maxBudgetUsd":1.5,"allowGrants":true}`) {
+		t.Fatalf("set limits: %d %s; want 200 with the new limits", rec.Code, rec.Body)
+	}
+	entries, err := svc.Entries(ctx, bot.ID, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := string(entries[len(entries)-1].Body); !strings.Contains(last, `The user changed routine \"Daily\": limits of event runs.`) {
+		t.Fatalf("last chat entry = %s; want a routine-updated notice naming the limits", last)
+	}
+	if rec := do(h, "PATCH", path, `{"limits":{"maxTurns":501}}`, jsonHeader); rec.Code != http.StatusBadRequest {
+		t.Fatalf("turn limit 501: %d %s; want 400", rec.Code, rec.Body)
+	}
+
+	rec = do(h, "POST", path+"/run", `{"text":"Issue #12 was opened."}`, jsonHeader)
+	var out struct{ TurnID string }
+	if rec.Code != http.StatusAccepted || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+		t.Fatalf("run with text: %d %s; want 202 with the turn", rec.Code, rec.Body)
+	}
+	if run, err := svc.EventRunOf(ctx, out.TurnID); err != nil || run.StartedBy != "the user, with Run now" || run.Limits.MaxTurns != 20 {
+		t.Fatalf("event run of turn %s = %+v, %v; want one started by the user with the routine's limits", out.TurnID, run, err)
+	}
+	if rec := do(h, "POST", path+"/run", `{"text":"`+strings.Repeat("x", 65537)+`"}`, jsonHeader); rec.Code != http.StatusBadRequest {
+		t.Fatalf("run with 65,537 characters: %d; want 400", rec.Code)
+	}
+	if rec := do(h, "POST", path+"/run", `{}`, jsonHeader); rec.Code != http.StatusAccepted {
+		t.Fatalf("run without text: %d %s; want 202", rec.Code, rec.Body)
+	}
+}
+
 func TestReactionEndpointAddsAndRemovesAReaction(t *testing.T) {
 	h, svc := newTestHandler(t)
 	ctx := context.Background()

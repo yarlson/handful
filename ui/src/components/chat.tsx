@@ -449,6 +449,7 @@ function ApprovalCard({
             </CardTitle>
           </CardHeader>
           <CardContent>
+            {b.run && <p className="text-muted-foreground mb-2 text-xs">{b.run}</p>}
             <ApprovalInput tool={b.tool} input={b.input} />
             {expiry && <p className="text-muted-foreground mt-2 text-xs">{expiry}</p>}
             {error && <p className="text-destructive mt-2 text-xs">{error}</p>}

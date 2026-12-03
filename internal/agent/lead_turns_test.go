@@ -78,6 +78,7 @@ func TestMayStartLetsALeadDecisionSkipOnlyTheChatHold(t *testing.T) {
 	r.cfg.MaxParallel = 3
 	lead := core.Turn{ID: "l", BotID: "ana", RoomID: "team", BoardRole: core.RoleLead}
 	chat := core.Turn{ID: "c", BotID: "cy", RoomID: "team"}
+	event := core.Turn{ID: "e", BotID: "dee", Source: core.SourceRoutine, Event: true}
 	cases := []struct {
 		name    string
 		running map[string]runningTurn
@@ -91,6 +92,10 @@ func TestMayStartLetsALeadDecisionSkipOnlyTheChatHold(t *testing.T) {
 		{"a lead decision at the board turns' cap", map[string]runningTurn{"x": {board: true}, "y": {board: true}}, lead, false},
 		{"a lead decision below the cap", map[string]runningTurn{"x": {board: true}, "y": {}}, lead, true},
 		{"a chat turn at the board turns' cap", map[string]runningTurn{"x": {board: true, roomID: "a"}, "y": {board: true, roomID: "b"}}, chat, true},
+		{"an event run at the cap of board turns and event runs", map[string]runningTurn{"x": {board: true}, "y": {event: true}}, event, false},
+		{"a lead decision at the cap of event runs", map[string]runningTurn{"x": {event: true}, "y": {event: true}}, lead, false},
+		{"an event run below the cap", map[string]runningTurn{"x": {event: true}, "y": {}}, event, true},
+		{"a chat turn at the cap of event runs", map[string]runningTurn{"x": {event: true}, "y": {event: true}}, chat, true},
 	}
 	for _, c := range cases {
 		r.mu.Lock()
@@ -123,11 +128,11 @@ func TestBoardTurnsAreGoalWorkAndLeadDecisions(t *testing.T) {
 	}
 	r := newHarness(t, "reply").runner
 	r.mu.Lock()
-	r.running = map[string]runningTurn{"a": {board: true}, "b": {goalID: "g"}, "c": {}}
-	n := r.boardTurnsLocked()
+	r.running = map[string]runningTurn{"a": {board: true}, "b": {goalID: "g"}, "c": {}, "d": {event: true}}
+	n := r.backgroundTurnsLocked()
 	r.mu.Unlock()
-	if n != 1 {
-		t.Fatalf("board turns = %d; want only the one marked as a board turn", n)
+	if n != 2 {
+		t.Fatalf("background turns = %d; want the one marked as a board turn and the event run", n)
 	}
 }
 

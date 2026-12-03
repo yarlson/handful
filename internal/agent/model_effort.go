@@ -30,6 +30,8 @@ type runFlags struct {
 	effort      string
 	modelSource string
 	post        core.PostMeta
+	// event is the event run that the process runs; nil for other processes.
+	event *core.EventRun
 }
 
 // settings resolves the model and effort of bot's turns in room (the zero

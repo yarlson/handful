@@ -94,7 +94,7 @@ A routine is a prompt that a bot runs on a schedule, even while you are away.
 
 Times are this computer's local time. When the computer's time zone changes, the next runs move to the new zone, with no restart.
 
-The **Routines** tab shows each routine and its next run. A switch turns a routine on or off. **Run now** runs it at once. **Edit** changes its name, prompt or schedule. The bin deletes it. When you change a routine, the bot gets a notice.
+The **Routines** tab shows each routine and its next run. A switch turns a routine on or off. **Run now** asks for an optional **Text for this run**, then runs the routine at once; with no text, it runs as on its schedule. **Edit** changes its name, prompt, schedule or limits. The bin deletes it. When you change a routine, the bot gets a notice.
 
 - Two runs must be at least 5 minutes apart.
 - A routine queues at most one scheduled run. While a run waits for a busy bot or a usage limit, later times only move its next run.

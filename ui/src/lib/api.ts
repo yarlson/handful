@@ -105,6 +105,7 @@ export type ApprovalBody = {
   decision?: Decision
   decidedOn?: string // the paired phone that decided; absent for the computer
   expiry?: "limit" | "turn-ended" | "restart" // why an expired card expired; absent on older cards
+  run?: string // the routine and the trigger of the event run that asks; absent for other turns
 }
 export type Decision = "once" | "always" | "deny"
 
@@ -144,7 +145,11 @@ export type Routine = {
   lastRunAt: number | null
   lastRunBy: string
   createdAt: number
+  limits: RoutineLimits
 }
+
+// RoutineLimits bound each event run of a routine; 0 turns a limit off.
+export type RoutineLimits = { maxTurns: number; maxBudgetUsd: number; allowGrants: boolean }
 
 // RoutineText is what the user types for a routine.
 export type RoutineText = { name: string; prompt: string; schedule: string }
@@ -493,9 +498,11 @@ export const api = {
   routines: (id: string) => request<Routine[]>("GET", `/api/bots/${id}/routines`),
   createRoutine: (botId: string, routine: RoutineText) =>
     request<Routine>("POST", `/api/bots/${botId}/routines`, routine),
-  updateRoutine: (id: string, patch: Partial<RoutineText> & { enabled?: boolean }) =>
+  updateRoutine: (id: string, patch: Partial<RoutineText> & { enabled?: boolean; limits?: RoutineLimits }) =>
     request<Routine>("PATCH", `/api/routines/${id}`, patch),
-  runRoutine: (id: string) => request<{ turnId: string }>("POST", `/api/routines/${id}/run`, {}),
+  // runRoutine runs a routine now; text, when not blank, makes the run an event run.
+  runRoutine: (id: string, text = "") =>
+    request<{ turnId: string }>("POST", `/api/routines/${id}/run`, text.trim() ? { text } : {}),
   deleteRoutine: (id: string) => request<void>("DELETE", `/api/routines/${id}`),
   skills: () => request<Skill[]>("GET", "/api/skills"),
   skill: (id: string) => request<Skill>("GET", `/api/skills/${id}`),

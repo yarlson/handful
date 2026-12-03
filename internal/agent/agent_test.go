@@ -443,6 +443,31 @@ background)
     esac
   done
   ;;
+event-run)
+  # Every process starts a background task with its first message. A message that says
+  # LIMIT-TURNS or LIMIT-BUDGET ends as Claude Code 2.1.328 ends a run at --max-turns or
+  # --max-budget-usd; others end with a result. Later lines go to stdin.log: an end_session
+  # request stops the task and ends the process with exit code 0, as in 2.1.328; a message is
+  # answered.
+  echo '{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"t1","task_type":"local_bash","description":"Watch"}]}'
+  while :; do
+    lifecycle started
+    init
+    case "$input" in
+    *LIMIT-TURNS*) echo '{"type":"result","subtype":"error_max_turns","is_error":true,"errors":["Reached maximum number of turns (7)"],"result":null}' ;;
+    *LIMIT-BUDGET*) echo '{"type":"result","subtype":"error_max_budget_usd","is_error":true,"errors":["Reached maximum budget ($2.5)"],"result":null}' ;;
+    *) result "checked" ;;
+    esac
+    lifecycle completed
+    IFS= read -r input || exit 0
+    printf '%s\n' "$input" >> "$dir/stdin.log"
+    case "$input" in *'"subtype":"end_session"'*)
+      echo '{"type":"system","subtype":"background_tasks_changed","tasks":[]}'
+      exit 0
+      ;;
+    esac
+  done
+  ;;
 turn-stop)
   # As Claude Code 2.1.325 does: an interrupt control request on stdin ends
   # only the model's current run, with an error result, and the process and its background
@@ -569,7 +594,7 @@ func newHarnessWith(t *testing.T, mode, model, effort string) *harness {
 	// Bookkeeping after a turn logs only real failures: a check that logs
 	// without an error shows here.
 	t.Cleanup(func() {
-		for _, msg := range []string{"record turn failure", "record interrupt", "acknowledge inbox", "mark room seen", "record compaction", "drop missing session", "record the known prompt", "record the known prompt after compaction", "record turn usage", "record turn spend", "record plan windows"} {
+		for _, msg := range []string{"record turn failure", "record interrupt", "acknowledge inbox", "mark room seen", "record compaction", "drop missing session", "record the known prompt", "record the known prompt after compaction", "record turn usage", "record turn spend", "record plan windows", "mark event runs reported", "record the stop of an event run"} {
 			if logs := h.logs.String(); strings.Contains(logs, `msg="`+msg+`"`) {
 				t.Errorf("the runner logged %q:\n%s", msg, logs)
 			}
@@ -850,7 +875,7 @@ func TestClaudeMdExcludesUseTheDataFoldersAbsoluteAndRealPaths(t *testing.T) {
 		ClaudeMdExcludes []string `json:"claudeMdExcludes"`
 	}
 	for _, dir := range []string{link, "data"} {
-		raw, err := turnSettings(dir)
+		raw, err := turnSettings(dir, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -863,7 +888,7 @@ func TestClaudeMdExcludesUseTheDataFoldersAbsoluteAndRealPaths(t *testing.T) {
 			}
 		}
 	}
-	raw, _ := turnSettings(link)
+	raw, _ := turnSettings(link, nil)
 	for _, want := range []string{filepath.Dir(link) + "/AGENTS.md", filepath.Dir(realPath) + "/AGENTS.md"} {
 		if !strings.Contains(raw, `"`+want+`"`) {
 			t.Fatalf("settings for a linked folder = %s; want %s", raw, want)
@@ -882,12 +907,12 @@ func TestATurnsSettingsUseTheDataFoldersRealPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := turnSettings(link)
+	got, err := turnSettings(link, nil)
 	if err != nil || !strings.Contains(got, `"Read(/`+realPath+`/ui-key)"`) || strings.Contains(got, link) {
 		t.Fatalf("settings for a linked folder = %s, %v; want the rules on its real path %s", got, err, realPath)
 	}
 	missing := filepath.Join(t.TempDir(), "missing")
-	if got, err := turnSettings(missing); err != nil || !strings.Contains(got, `"Read(/`+missing+`/run/**)"`) {
+	if got, err := turnSettings(missing, nil); err != nil || !strings.Contains(got, `"Read(/`+missing+`/run/**)"`) {
 		t.Fatalf("settings for a folder that doesn't exist yet = %s, %v; want its path as given", got, err)
 	}
 }

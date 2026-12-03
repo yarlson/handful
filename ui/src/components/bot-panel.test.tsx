@@ -2,7 +2,17 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { assert, test } from "vitest"
 import type { Bot, Routine } from "@/lib/api"
 import { failed, saved } from "@/lib/save"
-import { AllowedTools, MemoryFact, RoutineForm, RoutineItem, SaveNote, SettingsTab } from "./bot-panel.tsx"
+import {
+  AllowedTools,
+  LimitsFields,
+  MemoryFact,
+  RoutineForm,
+  RoutineItem,
+  RunNowForm,
+  SaveNote,
+  SettingsTab,
+} from "./bot-panel.tsx"
+import { limitsDraft } from "@/lib/routines"
 
 test("a save that worked shows as a plain note", () => {
   const html = renderToStaticMarkup(<SaveNote result={saved()} />)
@@ -189,6 +199,7 @@ const routine: Routine = {
   lastRunAt: null,
   lastRunBy: "",
   createdAt: 1,
+  limits: { maxTurns: 100, maxBudgetUsd: 0, allowGrants: false },
 }
 
 const item = (r: Routine) =>
@@ -197,7 +208,7 @@ const item = (r: Routine) =>
       routine={r}
       when={() => "today"}
       onEnabled={() => {}}
-      onRun={() => {}}
+      onRun={async () => {}}
       onEdit={() => {}}
       onDelete={() => {}}
     />,
@@ -245,4 +256,58 @@ test("a new routine's form explains the schedule forms and cannot be saved empty
   const html = renderToStaticMarkup(<RoutineForm onSave={async () => {}} onCancel={() => {}} />)
   assert.include(html, "@every 2h")
   assert.match(html, /<button[^>]*type="submit"[^>]*disabled=""[^>]*>Save<\/button>/)
+})
+
+test("Run now opens a dialog instead of running at once", () => {
+  const run = item(routine).match(/<button[^>]*aria-label="Run now: Brief"[^>]*>/)?.[0] ?? ""
+  assert.include(run, 'aria-haspopup="dialog"')
+})
+
+test("the Run now dialog takes optional text for the run", () => {
+  const html = renderToStaticMarkup(<RunNowForm onRun={async () => {}} onCancel={() => {}} />)
+  assert.match(html, /<label[^>]*for="([^"]+)-text"[^>]*>Text for this run<\/label><textarea[^>]*id="\1-text"/)
+  assert.include(html, "Optional. With text, the routine runs in a new session with fewer tools")
+  assert.match(html, /<button[^>]*type="submit"[^>]*>(?:(?!<\/button>).)*Run<\/button>/)
+  assert.notMatch(html, /<button[^>]*type="submit"[^>]*disabled/)
+})
+
+test("the edit form of a routine shows its limits, and a new routine's form does not", () => {
+  const html = renderToStaticMarkup(
+    <RoutineForm routine={routine} limits={routine.limits} onSave={async () => {}} onCancel={() => {}} />,
+  )
+  assert.include(html, "<legend")
+  assert.include(html, "Stop a run after")
+  assert.include(html, 'value="100"')
+  assert.include(html, "Spending limit per run")
+  assert.include(html, "Let event runs use the tools I always allow for this bot")
+  assert.notInclude(
+    renderToStaticMarkup(<RoutineForm onSave={async () => {}} onCancel={() => {}} />),
+    "Stop a run after",
+  )
+})
+
+const limits = (l: Partial<typeof routine.limits>, error: string | null = null) =>
+  renderToStaticMarkup(
+    <LimitsFields draft={limitsDraft({ ...routine.limits, ...l })} error={error} onChange={() => {}} />,
+  )
+
+test("the spending limit is off by default and shows the estimate text only when on", () => {
+  const estimate =
+    "Estimate at list price. On a Claude subscription this is not what you pay, and one step can go past it."
+  assert.notInclude(limits({}), estimate)
+  assert.notInclude(limits({}), "Spending limit in US dollars")
+  const on = limits({ maxBudgetUsd: 2.5 })
+  assert.include(on, estimate)
+  assert.match(on, /aria-label="Spending limit in US dollars"[^>]*value="2.5"/)
+})
+
+test("a turn limit that is off shows an empty, disabled field", () => {
+  assert.match(limits({ maxTurns: 0 }), /<input[^>]*disabled=""[^>]*placeholder="off"[^>]*value=""/)
+})
+
+test("a limits error shows under the Limits section", () => {
+  assert.include(
+    limits({}, "The turn limit must be a whole number from 1 to 500, or off."),
+    "from 1 to 500, or off.</p>",
+  )
 })

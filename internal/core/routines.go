@@ -290,6 +290,11 @@ func (s *Service) storeRoutine(ctx context.Context, arg db.UpdateRoutineParams, 
 		if cancelled, err = s.cancelRoutineRuns(ctx, q, arg.ID, routineChanged); err != nil {
 			return err
 		}
+		// Before the update, a paused routine is still paused: a resume does not replay the
+		// GitHub events that came while it was paused.
+		if err := q.RestartPausedGitHubTriggers(ctx, db.RestartPausedGitHubTriggersParams{Since: arg.UpdatedAt, RoutineID: arg.ID}); err != nil {
+			return fmt.Errorf("restart the GitHub triggers of routine %s: %w", arg.ID, err)
+		}
 		if row, err = q.UpdateRoutine(ctx, arg); err != nil {
 			return fmt.Errorf("update routine %s: %w", arg.ID, err)
 		}

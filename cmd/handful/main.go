@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"handful/internal/config"
 	"handful/internal/core"
 	"handful/internal/db"
+	"handful/internal/github"
 	"handful/internal/httpapi"
 	"handful/internal/move"
 	"handful/internal/shellenv"
@@ -266,7 +268,8 @@ func serve(ctx context.Context, o options, log *slog.Logger) error {
 		return err
 	}
 	defer conn.Close()
-	svc, err := core.New(conn, o.dataDir, time.Local, core.WithDefaults(o.defaults), core.WithClock(computerClock(log)))
+	svc, err := core.New(conn, o.dataDir, time.Local, core.WithDefaults(o.defaults), core.WithClock(computerClock(log)),
+		core.WithGitHub(github.New(github.API, github.CLIToken("gh"), time.Now)))
 	if err != nil {
 		return err
 	}
@@ -306,7 +309,13 @@ func serve(ctx context.Context, o options, log *slog.Logger) error {
 	}
 	defer phone.Stop()
 	runnerDone := make(chan struct{})
-	go func() { runner.Run(work); close(runnerDone) }()
+	go func() {
+		var polls sync.WaitGroup
+		polls.Go(func() { pollGitHub(work, svc.PollGitHub, githubTick, log) })
+		runner.Run(work)
+		polls.Wait()
+		close(runnerDone)
+	}()
 	waitRestarts := restarts.watch(ctx, runner)
 	defer func() { stop(); waitRestarts() }()
 

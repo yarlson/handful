@@ -31,7 +31,7 @@ import (
 	"handful/internal/oauthtest"
 )
 
-func newTestHandler(t *testing.T) (http.Handler, *core.Service) {
+func newTestHandler(t *testing.T, opts ...core.Option) (http.Handler, *core.Service) {
 	t.Helper()
 	dir := t.TempDir()
 	conn, err := dbtest.Open(context.Background(), filepath.Join(dir, "yargpt.db"))
@@ -39,7 +39,7 @@ func newTestHandler(t *testing.T) (http.Handler, *core.Service) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	svc, err := core.New(conn, dir, time.UTC)
+	svc, err := core.New(conn, dir, time.UTC, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}

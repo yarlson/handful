@@ -215,6 +215,12 @@ func (s *Service) RoutineRunHistory(ctx context.Context, id string) ([]RoutineRu
 // SkipEventRun records that routine id's hourly limit dropped an event that trigger brought, so
 // that the routine's run history lists it. The routine keeps its newest maxRoutineSkips skips.
 func (s *Service) SkipEventRun(ctx context.Context, id string, trigger EventTrigger) error {
+	return s.skipEventRun(ctx, id, trigger, nil)
+}
+
+// skipEventRun is SkipEventRun; record, when not nil, writes more state in the skip's
+// transaction.
+func (s *Service) skipEventRun(ctx context.Context, id string, trigger EventTrigger, record func(q *db.Queries) error) error {
 	return s.inTx(ctx, func(q *db.Queries) error {
 		if err := q.InsertRoutineSkip(ctx, db.InsertRoutineSkipParams{ID: uuid.NewString(), RoutineID: id, StartedBy: trigger.StartedBy, CreatedAt: s.nowMs()}); err != nil {
 			return fmt.Errorf("record a skipped event of routine %s: %w", id, err)
@@ -222,7 +228,10 @@ func (s *Service) SkipEventRun(ctx context.Context, id string, trigger EventTrig
 		if err := q.TrimRoutineSkips(ctx, db.TrimRoutineSkipsParams{RoutineID: id, Keep: maxRoutineSkips}); err != nil {
 			return fmt.Errorf("drop the old skipped events of routine %s: %w", id, err)
 		}
-		return nil
+		if record == nil {
+			return nil
+		}
+		return record(q)
 	})
 }
 

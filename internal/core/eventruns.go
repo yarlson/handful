@@ -99,6 +99,12 @@ type EventTrigger struct {
 // (ErrTooMany, with the time when the routine accepts runs again). It returns the run's id,
 // which is its turn's id.
 func (s *Service) StartEventRun(ctx context.Context, id string, trigger EventTrigger, text string) (string, error) {
+	return s.startEventRun(ctx, id, trigger, text, nil)
+}
+
+// startEventRun is StartEventRun; record, when not nil, writes more state in the run's
+// transaction.
+func (s *Service) startEventRun(ctx context.Context, id string, trigger EventTrigger, text string, record func(q *db.Queries) error) (string, error) {
 	if utf8.RuneCountInString(text) > MaxEventText {
 		return "", tooLarge(fmt.Sprintf("the text for this run must be at most %d characters", MaxEventText))
 	}
@@ -131,7 +137,10 @@ func (s *Service) StartEventRun(ctx context.Context, id string, trigger EventTri
 		if err != nil {
 			return fmt.Errorf("record the event run of routine %s: %w", r.ID, err)
 		}
-		return nil
+		if record == nil {
+			return nil
+		}
+		return record(q)
 	})
 	if err != nil {
 		return "", err

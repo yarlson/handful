@@ -174,6 +174,9 @@ func build(svc *core.Service, runner *agent.Runner, ui fs.FS, log *slog.Logger, 
 	mux.HandleFunc("GET /api/routines/{id}/runs", s.routineRuns)
 	mux.HandleFunc("GET /api/runs/{id}", s.eventRun)
 	mux.HandleFunc("POST /api/runs/{id}/stop", s.stopRun)
+	mux.HandleFunc("GET /api/routines/{id}/github-triggers", s.listGitHubTriggers)
+	mux.HandleFunc("POST /api/routines/{id}/github-triggers", s.addGitHubTrigger)
+	mux.HandleFunc("DELETE /api/github-triggers/{id}", s.deleteGitHubTrigger)
 	mux.HandleFunc("GET /api/bots/{id}/grants", s.listGrants)
 	mux.HandleFunc("GET /api/bots/{id}/usage", s.turnUsage)
 	mux.HandleFunc("GET /api/plan-windows", s.planWindows)
@@ -1050,6 +1053,37 @@ func (s *server) stopRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"stopped": stopped})
+}
+
+func (s *server) listGitHubTriggers(w http.ResponseWriter, r *http.Request) {
+	triggers, err := s.svc.ListGitHubTriggers(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, triggers)
+}
+
+func (s *server) addGitHubTrigger(w http.ResponseWriter, r *http.Request) {
+	var in core.GitHubTriggerSpec
+	if err := decode(r, &in); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	trigger, err := s.svc.AddGitHubTrigger(r.Context(), r.PathValue("id"), in)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, trigger)
+}
+
+func (s *server) deleteGitHubTrigger(w http.ResponseWriter, r *http.Request) {
+	if err := s.svc.DeleteGitHubTrigger(r.Context(), r.PathValue("id")); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *server) listGrants(w http.ResponseWriter, r *http.Request) {

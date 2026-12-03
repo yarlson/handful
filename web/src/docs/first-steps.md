@@ -50,7 +50,7 @@ For a team that changes code, go on with [Run a software team](/docs/software-te
 
 Open a bot's chat in the sidebar, write a message and send it. While the bot works, the chat shows each tool that it uses. Two or more tool calls in a row fold into one row, "N tool calls". Click the row to see each call. Then the bot answers.
 
-You can send images and videos, and so can the bot.
+You can send files, such as images, videos, PDFs, text and code files, and Word, Excel and PowerPoint files, and so can the bot.
 
 ### 3. Answer the first approval card
 

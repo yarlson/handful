@@ -128,7 +128,7 @@ Phone access lets you read and answer your bots from your phone. It is off by de
 | `bots/<bot id>/claude/` | Each bot's own Claude Code folder: its own skills in `skills/`, and the sessions and settings of Claude Code for this bot. Handful makes it at the bot's next turn. |
 | `teams/<team id>/workspace/` | Each team's shared folder. |
 | `skills/` | The skills that all bots share. |
-| `media/` | The images and videos of messages. |
+| `media/` | The files attached to messages. |
 | `AGENTS.md` or `CLAUDE.md`, `connectors.json`, `config.json` | Your settings. Each one is optional. |
 | `ui-key` | Handful's key (below). |
 | `oauth/` | Connector sign-in tokens. |

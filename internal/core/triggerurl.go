@@ -42,9 +42,14 @@ func hasToken(ctx context.Context, q *db.Queries, id string) (bool, error) {
 }
 
 // NewRoutineToken gives routine id a trigger URL with a new token and returns the token. The
-// routine's old token stops working.
+// routine's old token stops working. It refuses a routine whose bot runs on Codex or
+// Antigravity (ErrConflict).
 func (s *Service) NewRoutineToken(ctx context.Context, id string) (string, error) {
-	if _, err := s.GetRoutine(ctx, id); err != nil {
+	r, err := s.GetRoutine(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if err := needsClaudeCode(ctx, s.q, r, "can't get a trigger URL", "Trigger URLs"); err != nil {
 		return "", err
 	}
 	token := rand.Text()

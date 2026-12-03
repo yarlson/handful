@@ -56,11 +56,14 @@ func (r runState) words() string {
 	return r.status
 }
 
+// cancelWords are the run history's words for a run that a change cancelled, by its error text.
+var cancelWords = map[string]string{routineChanged: "cancelled: routine changed", engineChanged: "cancelled: engine changed"}
+
 // historyWords returns the run's status as the routine's run history says it: a run that a
-// change of the routine cancelled says so.
+// change of the routine or of its bot's engine cancelled says so.
 func (r runState) historyWords() string {
-	if r.status == "interrupted" && r.errText == routineChanged {
-		return "cancelled: routine changed"
+	if words, ok := cancelWords[r.errText]; ok && r.status == "interrupted" {
+		return words
 	}
 	return r.words()
 }

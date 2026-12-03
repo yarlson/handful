@@ -29,3 +29,9 @@ export function engineOptions(programs: Engines | null): EngineOption[] {
 export function engineHints(programs: Engines | null): string[] {
   return (Object.keys(HINTS) as (keyof Engines)[]).filter((e) => missing(programs, e)).map((e) => HINTS[e])
 }
+
+// eventRunsOff is the name of a bot's engine when its routines take no runs with text and no
+// trigger URLs: every engine but Claude Code.
+export function eventRunsOff(engine: Engine | undefined): string | undefined {
+  return engine && engine !== "claude" ? NAMES[engine] : undefined
+}

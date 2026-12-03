@@ -138,6 +138,9 @@ func (s *Service) AddGitHubTrigger(ctx context.Context, routineID string, spec G
 	if err != nil {
 		return GitHubTrigger{}, err
 	}
+	if err := needsClaudeCode(ctx, s.q, r, "can't get a GitHub trigger", "GitHub triggers"); err != nil {
+		return GitHubTrigger{}, err
+	}
 	spec.Repo = strings.TrimSpace(spec.Repo)
 	filters, err := spec.check()
 	if err != nil {

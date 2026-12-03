@@ -324,7 +324,8 @@ func (s *Service) CreateBotWithSettings(ctx context.Context, name, instructions,
 			return err
 		}
 		bot.Engine = engine
-		return s.storeEngine(ctx, q, id, EngineClaude, engine)
+		_, err = s.storeEngine(ctx, q, id, EngineClaude, engine)
+		return err
 	})
 	if err != nil {
 		return Bot{}, err
@@ -479,7 +480,7 @@ func (s *Service) GetBot(ctx context.Context, id string) (Bot, error) {
 		if b.Hue, err = s.hueOf(ctx, id); err != nil {
 			return Bot{}, err
 		}
-		b.Engine, err = s.engineOf(ctx, id)
+		b.Engine, err = engineOf(ctx, s.q, id)
 		return b, err
 	}
 	if b.Members, err = s.memberList(ctx, id); err != nil {
@@ -531,17 +532,21 @@ func (s *Service) UpdateBotSettings(ctx context.Context, id string, p BotPatch) 
 		return Bot{}, err
 	}
 	var row db.Bot
+	var cancelled []string
 	err = s.inTx(ctx, func(q *db.Queries) error {
 		var err error
 		if row, err = q.UpdateBotProfile(ctx, db.UpdateBotProfileParams{Name: next.Name, Instructions: next.Instructions, Model: next.Model, Effort: next.Effort, UpdatedAt: s.nowMs(), ID: id}); err != nil {
 			return fmt.Errorf("update bot %s: %w", id, err)
 		}
-		if err := s.storeEngine(ctx, q, id, bot.Engine, next.Engine); err != nil {
+		if cancelled, err = s.storeEngine(ctx, q, id, bot.Engine, next.Engine); err != nil {
 			return err
 		}
 		return s.storeHueAndInstructions(ctx, q, bot, next)
 	})
 	if err != nil {
+		return Bot{}, err
+	}
+	if err := s.noteEventRuns(ctx, cancelled); err != nil {
 		return Bot{}, err
 	}
 	if next.Model != bot.Model || next.Effort != bot.Effort {

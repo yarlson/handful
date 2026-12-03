@@ -1,5 +1,6 @@
 import { assert, test } from "vitest"
-import { engineHints, engineOptions } from "./engines"
+import { engineHints, engineOptions, eventRunsOff } from "./engines"
+import type { Engine } from "./api"
 
 const CODEX_HINT =
   "To use Codex, install the Codex CLI and its ACP adapter and sign in with codex login. Then reopen this tab."
@@ -49,4 +50,11 @@ test("until the programs load, no engine is marked or explained", () => {
     ],
   )
   assert.deepEqual(engineHints(null), [])
+})
+
+test("routines take event runs only on Claude Code; other engines are named", () => {
+  assert.deepEqual(
+    [undefined, "claude", "codex", "antigravity"].map((e) => eventRunsOff(e as Engine | undefined)),
+    [undefined, undefined, "Codex", "Antigravity"],
+  )
 })

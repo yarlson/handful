@@ -69,7 +69,7 @@ type Runner struct {
 
 	mu       sync.Mutex
 	running  map[string]runningTurn // bot id -> its running turn
-	deleting map[string]bool        // bots and rooms being deleted; none of their turns starts
+	held     map[string]int         // bots and rooms that a deletion or an engine change holds; none of their turns starts
 	sessions map[sessionKey]*session
 	models   map[sessionKey]modelReport // the model each session's process reported
 	wg       sync.WaitGroup
@@ -136,7 +136,7 @@ func NewRunner(svc *core.Service, cfg Config, log *slog.Logger) *Runner {
 	resume := time.NewTimer(0)
 	resume.Stop()
 	return &Runner{
-		svc: svc, cfg: cfg, tokens: newTokenRegistry(log), oauth: newSignIns(), log: log, outputTimeout: turnOutputTimeout, stopWait: 15 * time.Second, running: make(map[string]runningTurn), deleting: make(map[string]bool), sessions: make(map[sessionKey]*session), models: make(map[sessionKey]modelReport), done: make(chan struct{}, 1),
+		svc: svc, cfg: cfg, tokens: newTokenRegistry(log), oauth: newSignIns(), log: log, outputTimeout: turnOutputTimeout, stopWait: 15 * time.Second, running: make(map[string]runningTurn), held: make(map[string]int), sessions: make(map[sessionKey]*session), models: make(map[sessionKey]modelReport), done: make(chan struct{}, 1),
 		resume: resume, maxLimitPause: limitPauseMax, publish: svc.PublishState, environ: os.Environ,
 		// The prompt cache lives 1 hour after its last read; the compaction goes at 90% of that.
 		idle: make(map[sessionKey]*idlePlan), now: time.Now, after: time.After, idleMinContext: 100_000, idleDelay: 54 * time.Minute, idleGrace: time.Minute,
@@ -279,6 +279,10 @@ func (r *Runner) roomBusyLocked(roomID string) bool {
 func (r *Runner) Active(id string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.workingLocked(id)
+}
+
+func (r *Runner) workingLocked(id string) bool {
 	for _, s := range r.sessions {
 		if s.key.botID == id || s.key.roomID == id {
 			return true
@@ -291,18 +295,40 @@ func (r *Runner) Active(id string) bool {
 // none of its turns starts, and its queued turns are cancelled now.
 func (r *Runner) BeginDelete(ctx context.Context, id string) (done func(), err error) {
 	r.mu.Lock()
-	r.deleting[id] = true
+	r.held[id]++
 	r.mu.Unlock()
-	done = func() {
-		r.mu.Lock()
-		delete(r.deleting, id)
-		r.mu.Unlock()
-	}
+	done = func() { r.release(id) }
 	if err := r.svc.CancelQueuedTurnsOf(ctx, id); err != nil {
 		done()
 		return nil, err
 	}
 	return done, nil
+}
+
+// HoldIdle keeps the turns of a bot from starting, in its chat, its rooms
+// and its steps, until release is called. It holds nothing, and returns
+// false, while a turn or a claude process of the bot runs.
+func (r *Runner) HoldIdle(id string) (release func(), ok bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.workingLocked(id) {
+		return nil, false
+	}
+	r.held[id]++
+	return func() {
+		r.release(id)
+		r.signalDone()
+	}, true
+}
+
+// release ends one hold on the turns of a bot or a room.
+func (r *Runner) release(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.held[id]--
+	if r.held[id] == 0 {
+		delete(r.held, id)
+	}
 }
 
 // FinishDelete deletes the bot or the room once it has stopped. Posts
@@ -552,7 +578,7 @@ func (r *Runner) startLocked(ctx context.Context, t core.Turn) {
 
 // mayStartLocked reports whether turn t may start now. r.mu is held.
 func (r *Runner) mayStartLocked(ctx context.Context, t core.Turn) bool {
-	if r.deleting[t.BotID] || r.deleting[t.RoomID] {
+	if r.held[t.BotID] > 0 || r.held[t.RoomID] > 0 {
 		return false
 	}
 	if r.waitsForBotOrRoomLocked(t) {
@@ -675,6 +701,14 @@ func (o outcome) sessionMissing() bool {
 	return strings.Contains(o.resultText+o.stderr, "No conversation found")
 }
 
+// engineReady refuses a turn of a bot on an engine that Handful can't run yet.
+func engineReady(bot core.Bot) error {
+	if bot.Engine == core.EngineClaude {
+		return nil
+	}
+	return fmt.Errorf("%s runs on %s, which Handful can't run yet. Switch its engine to Claude Code in its Settings tab.", bot.Name, core.EngineName(bot.Engine))
+}
+
 func (r *Runner) execute(ctx context.Context, t core.Turn) {
 	// Bookkeeping after the turn uses its own context: an interrupt cancels ctx.
 	bg := context.WithoutCancel(ctx)
@@ -693,6 +727,9 @@ func (r *Runner) execute(ctx context.Context, t core.Turn) {
 	}
 
 	bot, err := r.svc.GetBot(ctx, t.BotID)
+	if err == nil {
+		err = engineReady(bot)
+	}
 	if err != nil {
 		fail(err)
 		return

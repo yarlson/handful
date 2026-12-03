@@ -54,7 +54,7 @@ func TestLoadAcceptsAFileAtItsSizeLimit(t *testing.T) {
 func TestSetStoresCheckedValuesAndNullRemovesThem(t *testing.T) {
 	var f File
 	for key, raw := range map[string]string{
-		"model": `" OPUS "`, "effort": `"High"`, "helperModel": `" Inherit "`, "maxParallel": `1`, "claude": `"/opt/claude code/claude"`, "idleCompaction": `false`,
+		"model": `" OPUS "`, "effort": `"High"`, "helperModel": `" Inherit "`, "maxParallel": `1`, "claude": `"/opt/claude code/claude"`, "codexAcp": `"/opt/codex acp/codex-acp"`, "agy": `"agy"`, "idleCompaction": `false`,
 		"updates.autoCheck": `false`, "updates.drainMinutes": `240`, "updateCheck": `false`,
 		"phone.enabled": `true`, "phone.addr": `"127.0.0.1:7900"`, "phone.hosts": `[" Phone.Example.com "]`, "phone.proxy": `"tailscale"`,
 		"phone.cloudflare.teamDomain": `"https://You.cloudflareaccess.com/"`, "phone.cloudflare.aud": `"ABCDEF0123456789abcdef"`,
@@ -64,7 +64,7 @@ func TestSetStoresCheckedValuesAndNullRemovesThem(t *testing.T) {
 		}
 	}
 	want := map[string]any{
-		"model": "opus", "effort": "high", "helperModel": "inherit", "maxParallel": 1, "claude": "/opt/claude code/claude", "idleCompaction": false, "updates.autoCheck": false, "updates.drainMinutes": 240, "updateCheck": false,
+		"model": "opus", "effort": "high", "helperModel": "inherit", "maxParallel": 1, "claude": "/opt/claude code/claude", "codexAcp": "/opt/codex acp/codex-acp", "agy": "agy", "idleCompaction": false, "updates.autoCheck": false, "updates.drainMinutes": 240, "updateCheck": false,
 		"phone.enabled": true, "phone.addr": "127.0.0.1:7900", "phone.hosts": []string{"phone.example.com"}, "phone.proxy": "tailscale",
 		"phone.cloudflare.teamDomain": "you.cloudflareaccess.com", "phone.cloudflare.aud": "abcdef0123456789abcdef",
 	}
@@ -120,8 +120,10 @@ func TestSetRejectsWhatTheServerWouldNotStartWith(t *testing.T) {
 		{"updates.drainMinutes", `4`, "Wait for running bots must be from 5 to 240 minutes."},
 		{"updates.drainMinutes", `241`, "Wait for running bots must be from 5 to 240 minutes."},
 		{"claude", `""`, "The Claude Code program must be 1 to 1024 characters, with no NUL character."},
-		{"claude", `"` + strings.Repeat("é", maxClaudeLen+1) + `"`, "The Claude Code program must be 1 to 1024 characters, with no NUL character."},
+		{"claude", `"` + strings.Repeat("é", maxProgramLen+1) + `"`, "The Claude Code program must be 1 to 1024 characters, with no NUL character."},
 		{"claude", `"cla\u0000ude"`, "The Claude Code program must be 1 to 1024 characters, with no NUL character."},
+		{"codexAcp", `""`, "The Codex ACP adapter must be 1 to 1024 characters, with no NUL character."},
+		{"agy", `"` + strings.Repeat("é", maxProgramLen+1) + `"`, "The Antigravity program must be 1 to 1024 characters, with no NUL character."},
 		{"updates.autoCheck", `"yes"`, "updates.autoCheck must be true or false."},
 		{"updateCheck", `1`, "updateCheck must be true or false."},
 		{"addr", `"0.0.0.0:80"`, "addr isn't a setting."},
@@ -138,8 +140,8 @@ func TestSetRejectsWhatTheServerWouldNotStartWith(t *testing.T) {
 		}
 	}
 	var f File
-	if err := f.Set("claude", json.RawMessage(`"`+strings.Repeat("é", maxClaudeLen)+`"`)); err != nil {
-		t.Errorf("a claude of %d characters: %v", maxClaudeLen, err)
+	if err := f.Set("claude", json.RawMessage(`"`+strings.Repeat("é", maxProgramLen)+`"`)); err != nil {
+		t.Errorf("a claude of %d characters: %v", maxProgramLen, err)
 	}
 	if err := f.Set("updates.drainMinutes", json.RawMessage(`5`)); err != nil {
 		t.Errorf("drainMinutes 5: %v", err)
@@ -205,14 +207,14 @@ func TestWriteFailsWithoutAFolderAndLeavesNothing(t *testing.T) {
 
 func TestKeysHaveDefaultsFlagsAndRestartRules(t *testing.T) {
 	defaults := map[string]any{
-		"model": "", "effort": "", "helperModel": "sonnet", "maxParallel": 3, "claude": "claude", "idleCompaction": true, "updates.autoCheck": true, "updates.drainMinutes": 30, "updateCheck": true,
+		"model": "", "effort": "", "helperModel": "sonnet", "maxParallel": 3, "claude": "claude", "codexAcp": "codex-acp", "agy": "agy", "idleCompaction": true, "updates.autoCheck": true, "updates.drainMinutes": 30, "updateCheck": true,
 		"phone.enabled": false, "phone.addr": "127.0.0.1:7778", "phone.hosts": []string{}, "phone.proxy": "cloudflare", "phone.cloudflare.teamDomain": "", "phone.cloudflare.aud": "",
 	}
 	restarts := map[string]bool{
-		"model": true, "effort": true, "helperModel": true, "maxParallel": true, "claude": true, "updateCheck": true,
+		"model": true, "effort": true, "helperModel": true, "maxParallel": true, "claude": true, "codexAcp": true, "agy": true, "updateCheck": true,
 		"phone.enabled": true, "phone.addr": true, "phone.hosts": true, "phone.proxy": true, "phone.cloudflare.teamDomain": true, "phone.cloudflare.aud": true,
 	}
-	flagNames := map[string]string{"model": "model", "effort": "effort", "helperModel": "helper-model", "maxParallel": "max-parallel", "claude": "claude"}
+	flagNames := map[string]string{"model": "model", "effort": "effort", "helperModel": "helper-model", "maxParallel": "max-parallel", "claude": "claude", "codexAcp": "codex-acp", "agy": "agy"}
 	for _, key := range Keys {
 		if !reflect.DeepEqual(Default(key), defaults[key]) || NeedsRestart(key) != restarts[key] || Flag(key) != flagNames[key] {
 			t.Errorf("%s: default %v, restart %v, flag %q; want %v, %v, %q", key, Default(key), NeedsRestart(key), Flag(key), defaults[key], restarts[key], flagNames[key])
@@ -232,6 +234,10 @@ func TestCheckTextUsesTheRulesOfSet(t *testing.T) {
 		{"helperModel", "Inherit", ""},
 		{"helperModel", "-x", "A model ID can't contain spaces or start with '-'."},
 		{"claude", "", "The Claude Code program must be 1 to 1024 characters, with no NUL character."},
+		{"codexAcp", "", "The Codex ACP adapter must be 1 to 1024 characters, with no NUL character."},
+		{"codexAcp", "/opt/codex acp/codex-acp", ""},
+		{"agy", "ag\x00y", "The Antigravity program must be 1 to 1024 characters, with no NUL character."},
+		{"agy", "agy", ""},
 		{"maxParallel", "3", "maxParallel isn't a text setting."},
 	} {
 		err := CheckText(c.key, c.value)

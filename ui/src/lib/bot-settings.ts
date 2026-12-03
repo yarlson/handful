@@ -1,7 +1,7 @@
 // The Settings tab of a bot, a room or a team: its fields as the user typed them, what
 // changed against the saved values, and what one Save sends.
 
-import type { Bot, Member, TeamSettings } from "./api"
+import type { Bot, Engine, Member, TeamSettings } from "./api"
 import { budgetError, decisionError, inboxError } from "./tasks"
 
 // TeamDraft is a team's own fields; the numbers stay text until Save checks them.
@@ -24,6 +24,7 @@ export type BotDraft = {
   model: string
   effort: string
   hue: string
+  engine: Engine
   team: TeamDraft | null
 }
 
@@ -43,6 +44,7 @@ export function draftOf(bot: Bot): BotDraft {
     model: bot.model ?? "",
     effort: bot.effort ?? "",
     hue: bot.hue ?? "",
+    engine: bot.engine ?? "claude",
     team: t
       ? {
           leadId: t.leadId,
@@ -69,8 +71,8 @@ export function leadEdit(team: TeamDraft, leadId: string): Partial<TeamDraft> {
   return leadId === team.reviewerId ? { leadId, reviewerId: "" } : { leadId }
 }
 
-function botFields({ name, instructions, model, effort, hue }: BotDraft): BotFields {
-  return { name, instructions, model, effort, hue }
+function botFields({ name, instructions, model, effort, hue, engine }: BotDraft): BotFields {
+  return { name, instructions, model, effort, hue, engine }
 }
 
 function changedKeys<T extends Record<string, string>>(draft: T, saved: T): (keyof T)[] {
@@ -118,7 +120,7 @@ const teamPatch: { [K in keyof TeamDraft]: (value: string) => Partial<TeamSettin
 }
 
 // savePlan is what Save sends: only the fields that changed, so that Save does not replace
-// what someone else changed meanwhile. A room has no model, effort or colour, and an empty
+// what someone else changed meanwhile. A room has no model, effort, colour or engine, and an empty
 // colour is never sent.
 export function savePlan(draft: BotDraft, saved: BotDraft, room: boolean): SavePlan {
   const t = draft.team

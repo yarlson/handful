@@ -46,8 +46,14 @@ test("a bot's draft shows its saved values, with absent ones as empty", () => {
     model: "",
     effort: "",
     hue: "",
+    engine: "claude",
     team: null,
   })
+})
+
+test("a bot's draft shows its saved engine, and Claude Code when the server sends none", () => {
+  assert.equal(draftOf({ ...bot, engine: "codex" }).engine, "codex")
+  assert.equal(draftOf({ ...bot, engine: undefined }).engine, "claude")
 })
 
 test("a team's draft shows its numbers as text", () => {
@@ -94,6 +100,7 @@ test("each changed field makes the draft unsaved", () => {
     { model: "haiku" },
     { effort: "low" },
     { hue: "rose" },
+    { engine: "antigravity" },
   ]
   for (const edit of edits) assert.isTrue(unsaved({ ...saved, ...edit }, saved), JSON.stringify(edit))
   for (const key of Object.keys(saved.team!)) {
@@ -115,11 +122,17 @@ test("Save sends a changed colour, and never an empty one", () => {
   assert.deepEqual(savePlan({ ...saved, name: "Ana 2", hue: "" }, saved, false), { bot: { name: "Ana 2" } })
 })
 
+test("Save sends a changed engine", () => {
+  const saved = draftOf(bot)
+  assert.deepEqual(savePlan({ ...saved, engine: "codex" }, saved, false), { bot: { engine: "codex" } })
+})
+
 test("Save sends a room's name and purpose only", () => {
   const saved = draftOf(team)
-  assert.deepEqual(savePlan({ ...saved, instructions: "Ship it.", model: "opus", hue: "rose" }, saved, true), {
-    bot: { instructions: "Ship it." },
-  })
+  assert.deepEqual(
+    savePlan({ ...saved, instructions: "Ship it.", model: "opus", hue: "rose", engine: "codex" }, saved, true),
+    { bot: { instructions: "Ship it." } },
+  )
 })
 
 test("Save sends only the team fields that changed, as the server names them", () => {

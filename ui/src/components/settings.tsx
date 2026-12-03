@@ -26,6 +26,8 @@ import {
   pending,
   pendingKeys,
   pendingSections,
+  PROGRAM_KEYS,
+  type ProgramKey,
   restartRoute,
   runtimeLabel,
   runtimeSource,
@@ -67,7 +69,8 @@ type SettingsBridge = {
   openFile: () => void
   revealFile: () => void
   revealLog: () => void
-  chooseClaude: () => Promise<string | null>
+  // chooseProgram is absent in a desktop app older than this page.
+  chooseProgram?: (key: ProgramKey) => Promise<string | null>
 }
 
 export function settingsBridge(): SettingsBridge | undefined {
@@ -449,6 +452,8 @@ const HELP: Record<Key, string> = {
   maxParallel:
     "How many bot turns can run at the same time, across all bots. More turns use more of your Claude plan at once.",
   claude: "The claude command Handful runs for every turn. Change it only if Claude Code isn't on your PATH.",
+  codexAcp: "The codex-acp command Handful runs for bots on Codex. Change it only if the adapter isn't on your PATH.",
+  agy: "The agy command Handful runs for bots on Antigravity. Change it only if the Antigravity CLI isn't on your PATH.",
   idleCompaction:
     "Compacts a bot's session of 100k tokens or more when it has waited 54 minutes for its next turn, before the prompt cache expires. The next turn then starts from the summary.",
   "updates.autoCheck":
@@ -1014,34 +1019,39 @@ export function SettingsPage({
             triggerClassName="text-sm"
             label="Advanced"
             // A value waiting for a restart or failing keeps Advanced open, so it shows.
-            open={advanced || Boolean(val("claude") && (pending(val("claude") as Value) || val("claude")?.error))}
+            open={advanced || PROGRAM_KEYS.some((k) => Boolean(val(k) && (pending(val(k) as Value) || val(k)?.error)))}
             onOpenChange={setAdvanced}
           >
-            {val("claude") && (
-              <TextField
-                k="claude"
-                v={val("claude") as Value}
-                save={save}
-                locked={locked}
-                mono
-                after={
-                  bridge && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={locked || val("claude")?.source === "flag"}
-                      onClick={() =>
-                        void bridge.chooseClaude().then((p) => {
-                          if (p) void save("claude", p)
-                        })
-                      }
-                    >
-                      Choose…
-                    </Button>
-                  )
-                }
-              />
-            )}
+            {PROGRAM_KEYS.map((k) => {
+              const v = val(k)
+              if (!v) return null
+              return (
+                <TextField
+                  key={k}
+                  k={k}
+                  v={v}
+                  save={save}
+                  locked={locked}
+                  mono
+                  after={
+                    bridge?.chooseProgram && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={locked || v.source === "flag"}
+                        onClick={() =>
+                          void bridge.chooseProgram?.(k).then((p) => {
+                            if (p) void save(k, p)
+                          })
+                        }
+                      >
+                        Choose…
+                      </Button>
+                    )
+                  }
+                />
+              )
+            })}
           </Disclosure>
         </>
       )}

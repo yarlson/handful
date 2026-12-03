@@ -3,6 +3,7 @@
 package httpapi
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -100,6 +101,7 @@ func build(svc *core.Service, runner *agent.Runner, ui fs.FS, log *slog.Logger, 
 	mux.HandleFunc("DELETE /api/drain", s.setDrain(false))
 	mux.HandleFunc("GET /api/move-notice", s.getMoveNotice)
 	mux.HandleFunc("POST /api/move-notice/close", s.closeMoveNotice)
+	mux.HandleFunc("GET /api/engines", s.engines)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("PATCH /api/settings", s.patchSettings)
 	mux.HandleFunc("PUT /api/settings/file", s.resetSettingsFile)
@@ -397,12 +399,13 @@ func (s *server) createBot(w http.ResponseWriter, r *http.Request) {
 		Instructions string `json:"instructions"`
 		Model        string `json:"model"`
 		Effort       string `json:"effort"`
+		Engine       string `json:"engine"`
 	}
 	if err := decode(r, &in); err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	bot, err := s.svc.CreateBotWithModel(r.Context(), in.Name, in.Instructions, in.Model, in.Effort)
+	bot, err := s.svc.CreateBotWithSettings(r.Context(), in.Name, in.Instructions, in.Model, in.Effort, in.Engine)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -442,17 +445,49 @@ func (s *server) updateBot(w http.ResponseWriter, r *http.Request) {
 		Model        *string `json:"model"`
 		Effort       *string `json:"effort"`
 		Hue          *string `json:"hue"`
+		Engine       *string `json:"engine"`
 	}
 	if err := decode(r, &in); err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	bot, err := s.svc.UpdateBotSettings(r.Context(), r.PathValue("id"), core.BotPatch{Name: in.Name, Instructions: in.Instructions, Model: in.Model, Effort: in.Effort, Hue: in.Hue})
+	id := r.PathValue("id")
+	release, ok := s.holdForEngine(w, r, id, in.Engine)
+	if !ok {
+		return
+	}
+	defer release()
+	bot, err := s.svc.UpdateBotSettings(r.Context(), id, core.BotPatch{Name: in.Name, Instructions: in.Instructions, Model: in.Model, Effort: in.Effort, Hue: in.Hue, Engine: in.Engine})
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, s.view(bot))
+}
+
+// holdForEngine keeps the bot's turns from starting while a patch changes
+// its engine, so that no turn goes on in a session that the change ends. It
+// holds nothing for a patch that keeps the engine, or that the service
+// refuses: a room's, or an unknown engine. When the bot works, or the bot
+// cannot be read, it writes the error and returns false.
+func (s *server) holdForEngine(w http.ResponseWriter, r *http.Request, id string, engine *string) (release func(), ok bool) {
+	if engine == nil {
+		return func() {}, true
+	}
+	bot, err := s.svc.GetBot(r.Context(), id)
+	if err != nil {
+		s.fail(w, r, err)
+		return nil, false
+	}
+	next := cmp.Or(*engine, core.EngineClaude)
+	if bot.IsRoom() || core.EngineName(next) == "" || bot.Engine == next {
+		return func() {}, true
+	}
+	if release, ok = s.runner.HoldIdle(id); !ok {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": bot.Name + " is working or has background tasks running. Wait for them to end, or stop them, then change its engine."})
+		return nil, false
+	}
+	return release, true
 }
 
 func (s *server) deleteBot(w http.ResponseWriter, r *http.Request) {

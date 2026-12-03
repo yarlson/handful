@@ -165,6 +165,13 @@ test("typed values are checked with the server's rules", () => {
     ["claude", "x".repeat(1025), "At most 1024 characters."],
     ["claude", "x".repeat(1024), null],
     ["claude", "a\0b", "The program can't contain a NUL character."],
+    ["codexAcp", "/opt/codex-acp", null],
+    ["codexAcp", "", "Name the program, or reset it to codex-acp."],
+    ["codexAcp", "x".repeat(1025), "At most 1024 characters."],
+    ["codexAcp", "a\0b", "The program can't contain a NUL character."],
+    ["agy", "agy", null],
+    ["agy", " ", "Name the program, or reset it to agy."],
+    ["agy", "x".repeat(1025), "At most 1024 characters."],
     ["updateCheck", "anything", null],
   ]
   for (const [key, raw, want] of cases)
@@ -261,6 +268,8 @@ test("each section and setting has its name", () => {
     helperModel: "Helper model",
     maxParallel: "Turns at once",
     claude: "Claude Code program",
+    codexAcp: "Codex ACP adapter",
+    agy: "Antigravity program",
     idleCompaction: "Idle compaction",
     "updates.autoCheck": "Check for updates automatically",
     "updates.drainMinutes": "Wait for running bots up to",

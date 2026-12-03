@@ -7,6 +7,8 @@ export type Key =
   | "helperModel"
   | "maxParallel"
   | "claude"
+  | "codexAcp"
+  | "agy"
   | "idleCompaction"
   | "updates.autoCheck"
   | "updates.drainMinutes"
@@ -57,6 +59,8 @@ export const LABELS: Record<Key, string> = {
   helperModel: "Helper model",
   maxParallel: "Turns at once",
   claude: "Claude Code program",
+  codexAcp: "Codex ACP adapter",
+  agy: "Antigravity program",
   idleCompaction: "Idle compaction",
   "updates.autoCheck": "Check for updates automatically",
   "updates.drainMinutes": "Wait for running bots up to",
@@ -69,6 +73,8 @@ const SECTION_OF: Record<Key, Section> = {
   helperModel: "general",
   maxParallel: "general",
   claude: "general",
+  codexAcp: "general",
+  agy: "general",
   idleCompaction: "general",
   "updates.autoCheck": "updates",
   "updates.drainMinutes": "updates",
@@ -156,6 +162,12 @@ export function flagHelp(key: Key, v: Value): string {
   return `config.json says: ${file}. Remove the flag to use this setting.`
 }
 
+// PROGRAMS are the keys that name a program, in the page's order, with the program each runs
+// by default.
+const PROGRAMS = { claude: "claude", codexAcp: "codex-acp", agy: "agy" } satisfies Partial<Record<Key, string>>
+export type ProgramKey = keyof typeof PROGRAMS
+export const PROGRAM_KEYS = Object.keys(PROGRAMS) as ProgramKey[]
+
 const EFFORTS = Object.keys(EFFORT_NAMES)
 const MODEL_ID = /^[A-Za-z0-9._:/@[\]-]{1,200}$/
 
@@ -188,8 +200,8 @@ export function check(key: Key, raw: string): string | null {
     const n = Number(text)
     return Number.isInteger(n) && n >= 5 && n <= 240 ? null : "Must be a whole number from 5 to 240."
   }
-  if (key !== "claude") return null
-  if (text === "") return "Name the program, or reset it to claude."
+  if (!(key in PROGRAMS)) return null
+  if (text === "") return `Name the program, or reset it to ${PROGRAMS[key as ProgramKey]}.`
   if (raw.length > 1024) return "At most 1024 characters."
   if (raw.includes("\0")) return "The program can't contain a NUL character."
   return null

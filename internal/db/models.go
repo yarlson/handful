@@ -47,6 +47,11 @@ type Bot struct {
 	Effort          string `json:"effort"`
 }
 
+type BotEngine struct {
+	BotID  string `json:"bot_id"`
+	Engine string `json:"engine"`
+}
+
 type BotHue struct {
 	BotID string `json:"bot_id"`
 	Hue   string `json:"hue"`

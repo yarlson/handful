@@ -47,7 +47,9 @@ type Settings struct {
 	// with the config file: the config key to blame ("" for the whole file)
 	// and the startup error, or nil. nil skips the check.
 	StartupCheck func() (key string, err error)
-	// LookPath finds the Claude Code program; nil skips the check.
+	// LookPath finds a program: Claude Code's for the startup check, and
+	// the programs of the other engines for GET /api/engines. nil skips the
+	// check and finds no engine's program.
 	LookPath func(string) (string, error)
 }
 

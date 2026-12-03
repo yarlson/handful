@@ -441,6 +441,15 @@ func (q *Queries) CancelTurn(ctx context.Context, arg CancelTurnParams) (int64, 
 	return result.RowsAffected()
 }
 
+const clearBotRoomSessions = `-- name: ClearBotRoomSessions :exec
+UPDATE room_members SET claude_session_id = '' WHERE bot_id = ?
+`
+
+func (q *Queries) ClearBotRoomSessions(ctx context.Context, botID string) error {
+	_, err := q.db.ExecContext(ctx, clearBotRoomSessions, botID)
+	return err
+}
+
 const countChatMessagesSince = `-- name: CountChatMessagesSince :one
 SELECT count(*) FROM entries WHERE kind IN ('user', 'bot', 'agent') AND created_at > ?
 `
@@ -955,6 +964,15 @@ func (q *Queries) DeleteBot(ctx context.Context, id string) error {
 	return err
 }
 
+const deleteBotStepSessions = `-- name: DeleteBotStepSessions :exec
+DELETE FROM step_sessions WHERE bot_id = ?
+`
+
+func (q *Queries) DeleteBotStepSessions(ctx context.Context, botID string) error {
+	_, err := q.db.ExecContext(ctx, deleteBotStepSessions, botID)
+	return err
+}
+
 const deleteGitHubTrigger = `-- name: DeleteGitHubTrigger :execrows
 DELETE FROM github_triggers WHERE id = ? AND routine_id = ?
 `
@@ -1267,6 +1285,17 @@ func (q *Queries) GetBot(ctx context.Context, id string) (Bot, error) {
 		&i.Effort,
 	)
 	return i, err
+}
+
+const getBotEngine = `-- name: GetBotEngine :one
+SELECT engine FROM bot_engines WHERE bot_id = ?
+`
+
+func (q *Queries) GetBotEngine(ctx context.Context, botID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getBotEngine, botID)
+	var engine string
+	err := row.Scan(&engine)
+	return engine, err
 }
 
 const getBotHue = `-- name: GetBotHue :one
@@ -2640,6 +2669,33 @@ func (q *Queries) ListArtifactTags(ctx context.Context, artifactID string) ([]st
 			return nil, err
 		}
 		items = append(items, tag)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listBotEngines = `-- name: ListBotEngines :many
+SELECT bot_id, engine FROM bot_engines
+`
+
+func (q *Queries) ListBotEngines(ctx context.Context) ([]BotEngine, error) {
+	rows, err := q.db.QueryContext(ctx, listBotEngines)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BotEngine
+	for rows.Next() {
+		var i BotEngine
+		if err := rows.Scan(&i.BotID, &i.Engine); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -5683,6 +5739,21 @@ func (q *Queries) SearchEntries(ctx context.Context, arg SearchEntriesParams) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const setBotEngine = `-- name: SetBotEngine :exec
+INSERT INTO bot_engines (bot_id, engine) VALUES (?, ?)
+ON CONFLICT (bot_id) DO UPDATE SET engine = excluded.engine
+`
+
+type SetBotEngineParams struct {
+	BotID  string `json:"bot_id"`
+	Engine string `json:"engine"`
+}
+
+func (q *Queries) SetBotEngine(ctx context.Context, arg SetBotEngineParams) error {
+	_, err := q.db.ExecContext(ctx, setBotEngine, arg.BotID, arg.Engine)
+	return err
 }
 
 const setBotHue = `-- name: SetBotHue :exec

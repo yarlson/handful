@@ -115,14 +115,28 @@ test("restart refuses an unknown when, and a second restart while one runs", asy
   assert.deepEqual(await first, { ok: true })
 })
 
-test("chooseClaude returns the chosen program, or null when cancelled", async () => {
-  const chose = fakes({ chosen: "/Users/me/.local/bin/claude" })
-  assert.equal(await chose.bridge.chooseClaude(), "/Users/me/.local/bin/claude")
-  const [, options] = chose.calls[0]
-  assert.equal(options.title, "Choose the Claude Code program")
-  assert.ok(options.properties.includes("openFile"))
-  assert.ok(!options.properties.includes("multiSelections"))
-  assert.equal(await fakes().bridge.chooseClaude(), null)
+test("chooseProgram titles the dialog for the key and returns the chosen program, or null when cancelled", async () => {
+  for (const [key, title] of [
+    ["claude", "Choose the Claude Code program"],
+    ["codexAcp", "Choose the Codex ACP adapter"],
+    ["agy", "Choose the Antigravity program"],
+  ]) {
+    const chose = fakes({ chosen: "/Users/me/.local/bin/" + key })
+    assert.equal(await chose.bridge.chooseProgram(key), "/Users/me/.local/bin/" + key)
+    const [, options] = chose.calls[0]
+    assert.equal(options.title, title)
+    assert.ok(options.properties.includes("openFile"))
+    assert.ok(!options.properties.includes("multiSelections"))
+  }
+  assert.equal(await fakes().bridge.chooseProgram("claude"), null)
+})
+
+test("chooseProgram opens no dialog for a key that names no program", async () => {
+  for (const key of ["model", "toString", undefined]) {
+    const { calls, bridge } = fakes({ chosen: "/bin/sh" })
+    assert.equal(await bridge.chooseProgram(key), null)
+    assert.deepEqual(calls, [])
+  }
 })
 
 test("openFile creates config.json if needed and opens it", async () => {
@@ -201,6 +215,14 @@ test("the settings channels answer only the trusted page", async () => {
   // A path that the page sends does not reach the bridge.
   await handlers.get("settings:revealLog")({ trusted: true }, "/etc/passwd")
   assert.deepEqual(calls.at(-1), ["showItemInFolder", logFile])
+  const chosen = fakes({ chosen: "/opt/agy" })
+  const chooser = new Map()
+  registerSettingsIPC({ handle: (channel, fn) => chooser.set(channel, fn) }, chosen.bridge, () => true)
+  assert.equal(await chooser.get("settings:chooseProgram")({}, "agy"), "/opt/agy")
+  assert.equal(chosen.calls[0][1].title, "Choose the Antigravity program")
+  // chooseClaude, for an older server's page, takes no argument from the page.
+  assert.equal(await chooser.get("settings:chooseClaude")({}, "agy"), "/opt/agy")
+  assert.equal(chosen.calls[1][1].title, "Choose the Claude Code program")
   // showYarGPTApp takes no argument: a path from the page is not shown.
   calls.length = 0
   assert.equal(await handlers.get("settings:showYarGPTApp")({ trusted: true }, "/etc/passwd"), false)

@@ -180,7 +180,7 @@ func (r *Runner) idleSkipLocked(p *idlePlan) (string, error) {
 	if !r.pausedUntil.IsZero() {
 		return skipNearLimit, nil
 	}
-	if r.deleting[k.botID] || r.deleting[k.roomID] {
+	if r.held[k.botID] > 0 || r.held[k.roomID] > 0 {
 		return skipNotResumed, nil
 	}
 	id, err := r.svc.ResumedSession(ctx, k.botID, k.roomID, k.step)

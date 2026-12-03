@@ -583,17 +583,9 @@ func (t tools) approve(ctx context.Context, rc runContext, in map[string]any) (*
 	if err != nil {
 		return nil, nil, fmt.Errorf("encode tool input: %w", err)
 	}
-	// Before the grants: a reviewer may not edit the work, even with a tool that is always allowed.
-	reviewing, reason, err := t.reviewerEdits(ctx, rc, tool)
+	allowed, reason, err := t.decide(ctx, rc, tool, input)
 	if err != nil {
 		return nil, nil, err
-	}
-	allowed := false
-	if !reviewing {
-		allowed, reason, err = t.svc.RequestApproval(ctx, core.ApprovalRequest{BotID: rc.BotID, BotName: rc.BotName, TranscriptID: rc.transcript(), TurnID: rc.TurnID, Tool: tool, Input: input, Event: rc.Event})
-		if err != nil {
-			return nil, nil, err
-		}
 	}
 	var answer any
 	if allowed {
@@ -606,6 +598,17 @@ func (t tools) approve(ctx context.Context, rc runContext, in map[string]any) (*
 		return nil, nil, fmt.Errorf("encode approval answer: %w", err)
 	}
 	return textResult("%s", out), nil, nil
+}
+
+// decide asks the user whether the run may call tool with input, and returns
+// the answer and, for a denial, its reason.
+func (t tools) decide(ctx context.Context, rc runContext, tool string, input json.RawMessage) (bool, string, error) {
+	// Before the grants: a reviewer may not edit the work, even with a tool that is always allowed.
+	reviewing, reason, err := t.reviewerEdits(ctx, rc, tool)
+	if err != nil || reviewing {
+		return false, reason, err
+	}
+	return t.svc.RequestApproval(ctx, core.ApprovalRequest{BotID: rc.BotID, BotName: rc.BotName, TranscriptID: rc.transcript(), TurnID: rc.TurnID, Tool: tool, Input: input, Event: rc.Event})
 }
 
 func routineAction(ctx context.Context, svc *core.Service, rc runContext, in routineInput) (*mcp.CallToolResult, any, error) {

@@ -108,15 +108,33 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// writeMCPConfig writes the MCP config of one claude process for bot: Handful's
-// server with token, and the connectors that list the bot. The file is 0600
-// because it holds tokens; the caller removes it when the process ends. It
-// leaves out the OAuth connectors that have no valid token and returns their
-// names, sorted.
+// writeMCPConfig writes the MCP config of one claude process for bot (see
+// mcpServers). The file is 0600 because it holds tokens; the caller removes it
+// when the process ends. It returns the names of the connectors that need a
+// sign-in.
 func (r *Runner) writeMCPConfig(ctx context.Context, botID, token string) (string, []string, error) {
-	connectors, err := loadConnectors(r.connectorsPath())
+	servers, signIn, err := r.mcpServers(ctx, botID, token)
 	if err != nil {
 		return "", nil, err
+	}
+	data, err := json.Marshal(map[string]any{"mcpServers": servers})
+	if err != nil {
+		return "", nil, fmt.Errorf("encode MCP config: %w", err)
+	}
+	path, err := r.writeRunFile("mcp-*.json", data)
+	if err != nil {
+		return "", nil, fmt.Errorf("MCP config file: %w", err)
+	}
+	return path, signIn, nil
+}
+
+// mcpServers returns the MCP servers of one run of bot, by name: Handful's
+// server with token, and the connectors that list the bot. It leaves out the
+// OAuth connectors that have no valid token and returns their names, sorted.
+func (r *Runner) mcpServers(ctx context.Context, botID, token string) (map[string]mcpServer, []string, error) {
+	connectors, err := loadConnectors(r.connectorsPath())
+	if err != nil {
+		return nil, nil, err
 	}
 	servers := map[string]mcpServer{
 		mcpServerName: {Type: "http", URL: r.cfg.MCPURL, Headers: map[string]string{"Authorization": "Bearer " + token}},
@@ -139,15 +157,7 @@ func (r *Runner) writeMCPConfig(ctx context.Context, botID, token string) (strin
 		servers[name] = mcpServer{Type: "http", URL: c.URL, Headers: headers}
 	}
 	slices.Sort(signIn)
-	data, err := json.Marshal(map[string]any{"mcpServers": servers})
-	if err != nil {
-		return "", nil, fmt.Errorf("encode MCP config: %w", err)
-	}
-	path, err := r.writeRunFile("mcp-*.json", data)
-	if err != nil {
-		return "", nil, fmt.Errorf("MCP config file: %w", err)
-	}
-	return path, signIn, nil
+	return servers, signIn, nil
 }
 
 // runFilePatterns are the files of claude processes in runDir: MCP configs

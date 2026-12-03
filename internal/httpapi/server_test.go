@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -499,6 +500,16 @@ func TestVideoIsServedWithItsTypeAndInRanges(t *testing.T) {
 // A PDF or text file is kept with its name, and is served only as a download
 // that the browser never shows or runs in the app's origin.
 func TestFilesAreKeptWithTheirNamesAndServedAsDownloads(t *testing.T) {
+	var docx bytes.Buffer
+	zw := zip.NewWriter(&docx)
+	for _, name := range []string{"[Content_Types].xml", "word/document.xml"} {
+		if _, err := zw.Create(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
 	h, svc := newTestHandler(t)
 	rec := do(h, "POST", "/api/bots", `{"name":"Scout"}`, jsonHeader)
 	var bot struct{ ID string }
@@ -511,6 +522,7 @@ func TestFilesAreKeptWithTheirNamesAndServedAsDownloads(t *testing.T) {
 		{"invoice.pdf", "%PDF-1.7\n%%EOF\n", "application/pdf"},
 		{"notes.txt", "<script>alert(1)</script>", "text/plain; charset=utf-8"},
 		{"app.js", "document.cookie", "text/plain; charset=utf-8"},
+		{"plan.docx", docx.String(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
 	}
 	var media, names []string
 	for _, f := range files {
@@ -531,8 +543,8 @@ func TestFilesAreKeptWithTheirNamesAndServedAsDownloads(t *testing.T) {
 		Media []string
 		Names []string
 	}
-	if err := json.Unmarshal(entries[0].Body, &user); err != nil || len(user.Media) != 3 || strings.Join(user.Names, ",") != "invoice.pdf,notes.txt,app.js" {
-		t.Fatalf("user entry %s; want three files named invoice.pdf, notes.txt and app.js", entries[0].Body)
+	if err := json.Unmarshal(entries[0].Body, &user); err != nil || len(user.Media) != 4 || strings.Join(user.Names, ",") != "invoice.pdf,notes.txt,app.js,plan.docx" {
+		t.Fatalf("user entry %s; want four files named invoice.pdf, notes.txt, app.js and plan.docx", entries[0].Body)
 	}
 	for i, f := range files {
 		got := do(h, "GET", "/api/media/"+user.Media[i], "", nil)

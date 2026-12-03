@@ -55,6 +55,7 @@ func TestEventsReadsAPageWithTheTokenAndParsesTheEventsThatHandfulHandles(t *tes
 		got = r
 		w.Header().Set("ETag", `W/"abc"`)
 		w.Header().Set("X-Poll-Interval", "90")
+		w.Header().Set("Date", "Thu, 03 Dec 2026 09:00:05 GMT")
 		write(t, w, eventsPage)
 	})
 	page, err := s.Events(t.Context(), "o/r", "", 2)
@@ -69,8 +70,8 @@ func TestEventsReadsAPageWithTheTokenAndParsesTheEventsThatHandfulHandles(t *tes
 			t.Errorf("header %s = %q, want %q", header, v, want)
 		}
 	}
-	if page.NotModified || page.ETag != `W/"abc"` || page.PollInterval != 90*time.Second {
-		t.Errorf("page = notModified %v, etag %q, interval %v; want false, W/\"abc\", 1m30s", page.NotModified, page.ETag, page.PollInterval)
+	if page.NotModified || page.ETag != `W/"abc"` || page.PollInterval != 90*time.Second || !page.Date.Equal(clock.Add(5*time.Second)) {
+		t.Errorf("page = notModified %v, etag %q, interval %v, date %v; want false, W/\"abc\", 1m30s, 09:00:05", page.NotModified, page.ETag, page.PollInterval, page.Date)
 	}
 	at := func(min int) time.Time { return time.Date(2026, 12, 3, 8, min, 0, 0, time.UTC) }
 	want := []Event{

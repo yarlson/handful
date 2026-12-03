@@ -1,10 +1,12 @@
 -- github_triggers holds the GitHub triggers of routines: the repository (owner/name, as
 -- GitHub spells it), the category ('pull_request', 'issue' or 'release'), the action ('' for
 -- any action), the filter rows as a JSON array of {field, op, value}, and the two skips.
--- A trigger handles the events newer than after_id (the newest event it read, 0 before its
--- first poll) that were created at or after since (Unix ms: the time of its save, or of the
--- routine's last resume). missed_at is when a poll found that GitHub no longer had every
--- event since the trigger's last poll.
+-- mark is a JSON array of the ids of the newest events that the trigger read: the first page
+-- of the repository's events at its last poll or at its save. GitHub lists events in the order
+-- it adds them, not by id or creation time, so a trigger handles the events listed above the
+-- first of them. It handles only events created at or after since (Unix ms: the newest event
+-- at its save, or the routine's last resume). missed_at is when a poll found that GitHub no
+-- longer had every event since the trigger's last poll.
 -- github_repos holds one row per watched repository, shared by the triggers on it: the ETag
 -- of its last events page, the earliest time of its next poll, the end of a rate limit
 -- (Unix ms, 0 for none), the time of its last poll and its last error ('' for none).
@@ -22,7 +24,7 @@ CREATE TABLE IF NOT EXISTS github_triggers (
   filters TEXT NOT NULL,
   skip_mine INTEGER NOT NULL CHECK (skip_mine IN (0, 1)),
   skip_bots INTEGER NOT NULL CHECK (skip_bots IN (0, 1)),
-  after_id INTEGER NOT NULL DEFAULT 0,
+  mark TEXT NOT NULL DEFAULT '[]',
   since INTEGER NOT NULL,
   missed_at INTEGER,
   created_at INTEGER NOT NULL

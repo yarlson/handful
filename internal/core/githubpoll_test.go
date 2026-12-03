@@ -32,6 +32,8 @@ type fakeGitHub struct {
 	// request read with a status.
 	pulls      map[int64]map[string]any
 	pullStatus map[int64]int
+	// date is GitHub's clock, sent in the Date header.
+	date func() time.Time
 	// limitUntil, when set, answers every request with a rate limit that ends then.
 	limitUntil   time.Time
 	eventsStatus int
@@ -47,6 +49,7 @@ func newFakeGitHub() *fakeGitHub {
 func (g *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	w.Header().Set("Date", g.date().UTC().Format(http.TimeFormat))
 	if r.Header.Get("Authorization") != "Bearer tok" {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
@@ -156,6 +159,7 @@ func (g *fakeGitHub) add(typ, action, actor string, number int64, at time.Time) 
 	return g.nextID
 }
 
+// reads returns the requests for events since the last save of a trigger through the fixture.
 func (g *fakeGitHub) reads() []string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -174,6 +178,7 @@ type githubFixture struct {
 func newGitHubFixture(t *testing.T) *githubFixture {
 	t.Helper()
 	f := &githubFixture{eventFixture: newEventFixture(t), gh: newFakeGitHub()}
+	f.gh.date = func() time.Time { return f.at }
 	srv := httptest.NewServer(f.gh)
 	t.Cleanup(srv.Close)
 	token := func(context.Context) (string, error) {
@@ -193,6 +198,7 @@ func (f *githubFixture) trigger(t *testing.T, routineID string, spec GitHubTrigg
 	if err != nil {
 		t.Fatalf("add trigger %+v: %v", spec, err)
 	}
+	f.gh.with(func() { f.gh.eventReads = nil })
 	return tr
 }
 
@@ -372,22 +378,27 @@ func TestOneRepositoryIsPolledOnceForAllItsRoutinesAtGitHubsInterval(t *testing.
 	}
 }
 
-func TestATriggerRunsOnlyOnEventsCreatedAfterItsSave(t *testing.T) {
+func TestATriggerRunsOnlyOnEventsListedAfterItsSave(t *testing.T) {
 	f := newGitHubFixture(t)
-	f.gh.add("PullRequestEvent", "opened", "bob", 1, f.at.Add(-time.Hour))
+	start := f.at.Add(-time.Hour)
+	f.gh.add("PullRequestEvent", "opened", "bob", 1, start)
 	f.trigger(t, f.routine.ID, prOpened)
 	f.poll(t)
 	f.wait(time.Minute)
 	// GitHub can list an event minutes after it happened.
 	f.gh.add("PullRequestEvent", "opened", "bob", 2, f.at.Add(-2*time.Minute))
-	newer := f.gh.add("PullRequestEvent", "opened", "bob", 3, f.at)
+	f.gh.add("PullRequestEvent", "opened", "bob", 3, start.Add(-time.Second))
+	f.gh.add("PullRequestEvent", "opened", "bob", 4, start)
+	f.gh.add("PullRequestEvent", "opened", "bob", 5, f.at)
 	f.poll(t)
 
-	if got, want := f.runs(t), []string{"Digest: a GitHub event: pull request #3 opened in Owner/Repo"}; !slices.Equal(got, want) {
-		t.Errorf("runs = %q, want %q", got, want)
+	want := []string{
+		"Digest: a GitHub event: pull request #2 opened in Owner/Repo",
+		"Digest: a GitHub event: pull request #4 opened in Owner/Repo",
+		"Digest: a GitHub event: pull request #5 opened in Owner/Repo",
 	}
-	if got, want := f.outcomes(t), []string{fmt.Sprintf("%d run: a GitHub event: pull request #3 opened in Owner/Repo", newer)}; !slices.Equal(got, want) {
-		t.Errorf("handled events = %q, want %q", got, want)
+	if got := f.runs(t); !slices.Equal(got, want) {
+		t.Errorf("runs = %q, want %q: the events listed after the save, created at or after the newest event before it", got, want)
 	}
 }
 
@@ -613,7 +624,16 @@ func TestSavingATriggerFailsWithTheReasonGitHubCannotBeRead(t *testing.T) {
 	if want := "GitHub's rate limit is reached until 10:20. Save the trigger after that."; !errors.Is(err, ErrTooMany) || err.Error() != want {
 		t.Errorf("rate limit: err = %v, want %q", err, want)
 	}
-	f.gh.with(func() { f.gh.limitUntil = time.Time{} })
+	f.gh.with(func() { f.gh.limitUntil, f.gh.eventsStatus = time.Time{}, http.StatusBadGateway })
+	_, err = f.svc.AddGitHubTrigger(context.Background(), f.routine.ID, prOpened)
+	if want := "check repository owner/repo on GitHub: GET /repos/Owner/Repo/events?per_page=100&page=1 from GitHub: status 502"; err == nil || err.Error() != want {
+		t.Errorf("events not read: err = %v, want %q", err, want)
+	}
+	f.gh.with(func() { f.gh.eventsStatus, f.gh.date = 0, func() time.Time { return time.Time{} } })
+	_, err = f.svc.AddGitHubTrigger(context.Background(), f.routine.ID, prOpened)
+	if want := "check repository owner/repo on GitHub: GitHub sent no events and no Date header"; err == nil || err.Error() != want {
+		t.Errorf("no events and no time: err = %v, want %q", err, want)
+	}
 	_, err = f.svc.AddGitHubTrigger(context.Background(), f.routine.ID, GitHubTriggerSpec{Repo: "owner/nameless", Category: github.KindIssue})
 	if want := `check repository owner/nameless on GitHub: GitHub named it ""`; err == nil || err.Error() != want {
 		t.Errorf("a repository without a name: err = %v, want %q", err, want)
@@ -672,6 +692,113 @@ func TestAGapLongerThanGitHubKeepsGivesANoteAndAChatLine(t *testing.T) {
 				t.Errorf("chat holds %q = %v, want %v", line, got, c.missed)
 			}
 		})
+	}
+}
+
+func TestReadingFollowsGitHubsListNotTheEventIDsOrTimes(t *testing.T) {
+	f := newGitHubFixture(t)
+	f.trigger(t, f.routine.ID, GitHubTriggerSpec{Repo: "owner/repo", Category: github.KindIssue, Action: "opened"})
+	// GitHub gives push events higher ids than issue events, and lists events in the order
+	// it adds them, whatever their creation times.
+	add := func(id int64, typ string, number int64, at time.Time) {
+		f.gh.with(func() { f.gh.nextID = id - 1 })
+		f.gh.add(typ, "opened", "bob", number, at)
+	}
+	add(28_980_000_000, "PushEvent", 0, f.at)
+	f.poll(t)
+	f.wait(time.Hour)
+	pushes := func(from int64) {
+		for i := range int64(60) {
+			add(from+i, "PushEvent", 0, f.at.Add(-30*time.Minute))
+		}
+	}
+	add(22_090_000_001, "IssuesEvent", 1, f.at.Add(-10*time.Minute))
+	pushes(28_980_000_100)
+	add(22_090_000_002, "IssuesEvent", 2, f.at.Add(-40*time.Minute))
+	pushes(28_980_000_200)
+	add(22_090_000_003, "IssuesEvent", 3, f.at.Add(-20*time.Minute))
+	f.poll(t)
+
+	want := []string{
+		"Digest: a GitHub event: issue #1 opened in Owner/Repo",
+		"Digest: a GitHub event: issue #2 opened in Owner/Repo",
+		"Digest: a GitHub event: issue #3 opened in Owner/Repo",
+	}
+	if got := f.runs(t); !slices.Equal(got, want) {
+		t.Errorf("runs = %q, want %q", got, want)
+	}
+	if got, want := f.gh.reads(), []string{"page=1 etag=", `page=1 etag=W/"v1"`, "page=2 etag="}; !slices.Equal(got, want) {
+		t.Errorf("event reads = %q, want %q: down to the push event that was first at the last read", got, want)
+	}
+	f.gh.with(func() { f.gh.version++ })
+	f.wait(time.Minute)
+	f.poll(t)
+	if got := f.runs(t); !slices.Equal(got, want) {
+		t.Errorf("runs after a read of the same events = %q, want %q", got, want)
+	}
+	if got := len(f.gh.reads()); got != 4 {
+		t.Errorf("event reads = %d, want 4: one page down to the new mark", got)
+	}
+	if got := f.only(t, f.routine.ID).Note; got != "" {
+		t.Errorf("note = %q, want none", got)
+	}
+}
+
+func TestATriggerStartsAtGitHubsTimeWhenTheLocalClockIsAhead(t *testing.T) {
+	f := newGitHubFixture(t)
+	f.gh.with(func() { f.gh.date = func() time.Time { return f.at.Add(-time.Hour) } })
+	f.trigger(t, f.routine.ID, prOpened)
+	f.wait(time.Minute)
+	f.gh.add("PullRequestEvent", "opened", "bob", 1, f.at.Add(-time.Hour))
+	f.poll(t)
+	if got, want := f.runs(t), []string{"Digest: a GitHub event: pull request #1 opened in Owner/Repo"}; !slices.Equal(got, want) {
+		t.Errorf("runs = %q, want %q", got, want)
+	}
+}
+
+func TestAResumedRoutineGetsNoNoteForTheEventsOfItsPause(t *testing.T) {
+	f := newGitHubFixture(t)
+	ctx := context.Background()
+	f.trigger(t, f.routine.ID, prOpened)
+	f.poll(t)
+	off, on := false, true
+	if _, err := f.svc.UpdateRoutine(ctx, f.routine.ID, RoutinePatch{Enabled: &off}, ""); err != nil {
+		t.Fatal(err)
+	}
+	for range 350 {
+		f.gh.add("PushEvent", "", "bob", 0, f.at)
+	}
+	f.wait(time.Hour)
+	if _, err := f.svc.UpdateRoutine(ctx, f.routine.ID, RoutinePatch{Enabled: &on}, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.poll(t)
+	if got := len(f.gh.reads()); got != 1+github.MaxPages {
+		t.Errorf("event reads = %d, want %d", got, 1+github.MaxPages)
+	}
+	if got := f.only(t, f.routine.ID).Note; got != "" {
+		t.Errorf("note = %q, want none: the events GitHub no longer lists came during the pause", got)
+	}
+}
+
+func TestAQuietRepositoryGivesNoNoteWhenGitHubStopsListingItsLastEvents(t *testing.T) {
+	f := newGitHubFixture(t)
+	f.trigger(t, f.routine.ID, GitHubTriggerSpec{Repo: "owner/repo", Category: github.KindIssue, Action: "opened"})
+	f.gh.add("IssuesEvent", "opened", "bob", 1, f.at)
+	f.poll(t)
+	f.wait(30 * 24 * time.Hour)
+	f.poll(t)
+	f.gh.with(func() { f.gh.events = nil })
+	f.wait(24 * time.Hour)
+	f.gh.add("IssuesEvent", "opened", "bob", 2, f.at)
+	f.poll(t)
+
+	want := []string{"Digest: a GitHub event: issue #1 opened in Owner/Repo", "Digest: a GitHub event: issue #2 opened in Owner/Repo"}
+	if got := f.runs(t); !slices.Equal(got, want) {
+		t.Errorf("runs = %q, want %q", got, want)
+	}
+	if got := f.only(t, f.routine.ID).Note; got != "" {
+		t.Errorf("note = %q, want none: Handful read the repository every day", got)
 	}
 }
 
@@ -954,22 +1081,28 @@ func TestEveryWatchedRepositoryIsReadInOnePoll(t *testing.T) {
 	}
 }
 
-func TestReadingReachesTheLastReadEventOrTheStart(t *testing.T) {
-	since := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
-	w := githubWatch{AfterID: 1000, Since: since.UnixMilli()}
+func TestATriggerReadsTheEventsListedAboveItsMark(t *testing.T) {
+	w := githubWatch{mark: []int64{28_980_000_001, 22_090_000_001}}
+	events := func(ids ...int64) []github.Event {
+		var out []github.Event
+		for _, id := range ids {
+			out = append(out, github.Event{ID: id})
+		}
+		return out
+	}
 	cases := []struct {
-		name  string
-		event github.Event
-		want  bool
+		name   string
+		events []github.Event
+		want   int
 	}{
-		{"the last read event", github.Event{ID: 1000, CreatedAt: since.Add(time.Hour)}, true},
-		{"a newer event", github.Event{ID: 1001, CreatedAt: since.Add(time.Hour)}, false},
-		{"an event from before the start", github.Event{ID: 1001, CreatedAt: since.Add(-time.Millisecond)}, true},
-		{"an event from the start", github.Event{ID: 1001, CreatedAt: since}, false},
+		{"a lower id above the mark", events(22_090_000_002, 22_090_000_001, 28_980_000_001), 1},
+		{"the mark first", events(28_980_000_001, 28_980_000_002), 0},
+		{"no mark", events(28_980_000_003, 22_090_000_000), 2},
+		{"no events", nil, 0},
 	}
 	for _, c := range cases {
-		if got := w.reached([]github.Event{c.event}); got != c.want {
-			t.Errorf("%s: reached = %v, want %v", c.name, got, c.want)
+		if got := w.unread(c.events); got != c.want {
+			t.Errorf("%s: unread = %d, want %d", c.name, got, c.want)
 		}
 	}
 }

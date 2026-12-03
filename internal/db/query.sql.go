@@ -764,10 +764,10 @@ func (q *Queries) CreateBot(ctx context.Context, arg CreateBotParams) (Bot, erro
 }
 
 const createGitHubTrigger = `-- name: CreateGitHubTrigger :one
-INSERT INTO github_triggers (id, routine_id, repo, category, action, filters, skip_mine, skip_bots, since, created_at)
-SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
-WHERE (SELECT COUNT(*) FROM github_triggers AS g WHERE g.routine_id = ?2) < CAST(?11 AS INTEGER)
-RETURNING id, routine_id, repo, category, "action", filters, skip_mine, skip_bots, after_id, since, missed_at, created_at
+INSERT INTO github_triggers (id, routine_id, repo, category, action, filters, skip_mine, skip_bots, mark, since, created_at)
+SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11
+WHERE (SELECT COUNT(*) FROM github_triggers AS g WHERE g.routine_id = ?2) < CAST(?12 AS INTEGER)
+RETURNING id, routine_id, repo, category, "action", filters, skip_mine, skip_bots, mark, since, missed_at, created_at
 `
 
 type CreateGitHubTriggerParams struct {
@@ -779,6 +779,7 @@ type CreateGitHubTriggerParams struct {
 	Filters     string `json:"filters"`
 	SkipMine    int64  `json:"skip_mine"`
 	SkipBots    int64  `json:"skip_bots"`
+	Mark        string `json:"mark"`
 	Since       int64  `json:"since"`
 	CreatedAt   int64  `json:"created_at"`
 	MaxTriggers int64  `json:"max_triggers"`
@@ -796,6 +797,7 @@ func (q *Queries) CreateGitHubTrigger(ctx context.Context, arg CreateGitHubTrigg
 		arg.Filters,
 		arg.SkipMine,
 		arg.SkipBots,
+		arg.Mark,
 		arg.Since,
 		arg.CreatedAt,
 		arg.MaxTriggers,
@@ -810,7 +812,7 @@ func (q *Queries) CreateGitHubTrigger(ctx context.Context, arg CreateGitHubTrigg
 		&i.Filters,
 		&i.SkipMine,
 		&i.SkipBots,
-		&i.AfterID,
+		&i.Mark,
 		&i.Since,
 		&i.MissedAt,
 		&i.CreatedAt,
@@ -4107,7 +4109,7 @@ func (q *Queries) ListPlanWindows(ctx context.Context) ([]PlanWindow, error) {
 }
 
 const listPolledGitHubTriggers = `-- name: ListPolledGitHubTriggers :many
-SELECT t.id, t.routine_id, t.repo, t.category, t.action, t.filters, t.skip_mine, t.skip_bots, t.after_id, t.since,
+SELECT t.id, t.routine_id, t.repo, t.category, t.action, t.filters, t.skip_mine, t.skip_bots, t.mark, t.since,
   ro.bot_id, ro.name AS routine_name, r.etag, r.next_poll_at, r.limited_until, r.checked_at
 FROM github_triggers t JOIN routines ro ON ro.id = t.routine_id JOIN github_repos r ON r.repo = t.repo
 WHERE ro.enabled = 1
@@ -4123,7 +4125,7 @@ type ListPolledGitHubTriggersRow struct {
 	Filters      string        `json:"filters"`
 	SkipMine     int64         `json:"skip_mine"`
 	SkipBots     int64         `json:"skip_bots"`
-	AfterID      int64         `json:"after_id"`
+	Mark         string        `json:"mark"`
 	Since        int64         `json:"since"`
 	BotID        string        `json:"bot_id"`
 	RoutineName  string        `json:"routine_name"`
@@ -4153,7 +4155,7 @@ func (q *Queries) ListPolledGitHubTriggers(ctx context.Context) ([]ListPolledGit
 			&i.Filters,
 			&i.SkipMine,
 			&i.SkipBots,
-			&i.AfterID,
+			&i.Mark,
 			&i.Since,
 			&i.BotID,
 			&i.RoutineName,
@@ -5683,20 +5685,20 @@ func (q *Queries) SetGitHubRepo(ctx context.Context, arg SetGitHubRepoParams) er
 }
 
 const setGitHubTriggerRead = `-- name: SetGitHubTriggerRead :exec
-UPDATE github_triggers SET after_id = MAX(after_id, ?1), missed_at = COALESCE(?2, missed_at)
+UPDATE github_triggers SET mark = ?1, missed_at = COALESCE(?2, missed_at)
 WHERE id = ?3
 `
 
 type SetGitHubTriggerReadParams struct {
-	AfterID  interface{}   `json:"after_id"`
+	Mark     string        `json:"mark"`
 	MissedAt sql.NullInt64 `json:"missed_at"`
 	ID       string        `json:"id"`
 }
 
-// Trigger id read the events up to after_id; missed_at, when set, is when it found that some
+// Trigger id read the events down to mark; missed_at, when set, is when it found that some
 // events were gone from GitHub before it read them.
 func (q *Queries) SetGitHubTriggerRead(ctx context.Context, arg SetGitHubTriggerReadParams) error {
-	_, err := q.db.ExecContext(ctx, setGitHubTriggerRead, arg.AfterID, arg.MissedAt, arg.ID)
+	_, err := q.db.ExecContext(ctx, setGitHubTriggerRead, arg.Mark, arg.MissedAt, arg.ID)
 	return err
 }
 

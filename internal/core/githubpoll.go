@@ -26,6 +26,8 @@ const (
 type githubWatch struct {
 	db.ListPolledGitHubTriggersRow
 	filters []githubFilter
+	// mark holds the ids of the newest events that the trigger read.
+	mark []int64
 }
 
 func toGitHubWatch(row db.ListPolledGitHubTriggersRow) (githubWatch, error) {
@@ -34,6 +36,9 @@ func toGitHubWatch(row db.ListPolledGitHubTriggersRow) (githubWatch, error) {
 		return githubWatch{}, fmt.Errorf("read the filters of GitHub trigger %s: %w", row.ID, err)
 	}
 	w := githubWatch{ListPolledGitHubTriggersRow: row}
+	if err := json.Unmarshal([]byte(row.Mark), &w.mark); err != nil {
+		return githubWatch{}, fmt.Errorf("read the last read events of GitHub trigger %s: %w", row.ID, err)
+	}
 	for _, f := range specs {
 		c, err := f.compile(row.Category)
 		if err != nil {
@@ -51,11 +56,14 @@ func (w githubWatch) wants(e github.Event) bool {
 		slices.Contains(githubActions[e.Kind], e.Action) && (w.Action == "" || w.Action == e.Action)
 }
 
-// reached reports whether events go back to the trigger's last read or its start.
-func (w githubWatch) reached(events []github.Event) bool {
-	return slices.ContainsFunc(events, func(e github.Event) bool {
-		return e.ID <= w.AfterID || e.CreatedAt.UnixMilli() < w.Since
-	})
+// unread returns how many of events, newest first, GitHub listed above the trigger's mark:
+// all of them when the read did not reach the mark.
+func (w githubWatch) unread(events []github.Event) int {
+	i := slices.IndexFunc(events, func(e github.Event) bool { return slices.Contains(w.mark, e.ID) })
+	if i < 0 {
+		return len(events)
+	}
+	return i
 }
 
 // PollGitHub reads the events of each watched repository whose poll is due, and starts an
@@ -177,8 +185,8 @@ func (p *githubPoll) poll(ctx context.Context, watches []githubWatch) error {
 	return nil
 }
 
-// read returns the repository's events, newest first, back to where every trigger of
-// watches last read or started, and whether GitHub returns no more of them.
+// read returns the repository's events, newest first, down to the mark of every trigger of
+// watches, and whether it stopped at the last page that GitHub returns before it got there.
 func (p *githubPoll) read(ctx context.Context, watches []githubWatch) (github.Events, bool, error) {
 	repo := watches[0]
 	page, err := p.session.Events(ctx, repo.Repo, repo.Etag, 1)
@@ -187,7 +195,7 @@ func (p *githubPoll) read(ctx context.Context, watches []githubWatch) (github.Ev
 	}
 	all := page
 	allReached := func() bool {
-		return !slices.ContainsFunc(watches, func(w githubWatch) bool { return !w.reached(all.List) })
+		return !slices.ContainsFunc(watches, func(w githubWatch) bool { return w.unread(all.List) == len(all.List) })
 	}
 	for n := 2; len(page.List) == github.PageSize && !allReached(); n++ {
 		if n > github.MaxPages {
@@ -201,18 +209,26 @@ func (p *githubPoll) read(ctx context.Context, watches []githubWatch) (github.Ev
 	return all, false, nil
 }
 
-// handleAll handles events, newest first, oldest event first, for each trigger of watches,
-// then records how far each trigger read. full is true when GitHub returns no more events.
+// handleAll handles events, newest first, oldest event first, for each trigger of watches
+// that has not read them, then records how far each trigger read. full is true when the read
+// stopped at the last page that GitHub returns.
 func (p *githubPoll) handleAll(ctx context.Context, watches []githubWatch, events []github.Event, full bool) error {
-	for _, e := range slices.Backward(events) {
-		for _, w := range watches {
+	unread := make([]int, len(watches))
+	for j, w := range watches {
+		unread[j] = w.unread(events)
+	}
+	for i, e := range slices.Backward(events) {
+		for j, w := range watches {
+			if i >= unread[j] {
+				continue
+			}
 			if err := p.handle(ctx, w, e); err != nil {
 				return err
 			}
 		}
 	}
-	for _, w := range watches {
-		if err := p.finish(ctx, w, events, full); err != nil {
+	for j, w := range watches {
+		if err := p.finish(ctx, w, events, unread[j] < len(events), full); err != nil {
 			return err
 		}
 	}
@@ -321,16 +337,20 @@ func (p *githubPoll) record(ctx context.Context, q *db.Queries, w githubWatch, e
 	return nil
 }
 
-// finish records that trigger w read events, newest first. When they do not go back to its
-// last read and GitHub may no longer have the events between, the trigger gets a note and the
-// bot's chat a line.
-func (p *githubPoll) finish(ctx context.Context, w githubWatch, events []github.Event, full bool) error {
-	params := db.SetGitHubTriggerReadParams{AfterID: w.AfterID, ID: w.ID}
-	if len(events) > 0 {
-		params.AfterID = max(w.AfterID, events[0].ID)
+// finish records that trigger w read events, newest first, and whether they reached its
+// mark. When they did not, and GitHub may no longer have the events between, the trigger gets a
+// note and the bot's chat a line. full is true when the read stopped at the last page that
+// GitHub returns.
+func (p *githubPoll) finish(ctx context.Context, w githubWatch, events []github.Event, reached, full bool) error {
+	mark, err := json.Marshal(githubMark(events))
+	if err != nil {
+		return fmt.Errorf("encode the last read events of GitHub trigger %s: %w", w.ID, err)
 	}
+	params := db.SetGitHubTriggerReadParams{Mark: string(mark), ID: w.ID}
+	// An event created before the trigger's start shows that the read went back past it.
+	pastStart := slices.ContainsFunc(events, func(e github.Event) bool { return e.CreatedAt.UnixMilli() < w.Since })
 	lastRead := time.UnixMilli(max(w.CheckedAt.Int64, w.Since))
-	missed := !w.reached(events) && (full || lastRead.Before(p.now.AddDate(0, 0, -githubFeedDays)))
+	missed := !reached && !pastStart && (full || lastRead.Before(p.now.AddDate(0, 0, -githubFeedDays)))
 	if missed {
 		params.MissedAt = sql.NullInt64{Int64: p.now.UnixMilli(), Valid: true}
 	}
@@ -341,6 +361,15 @@ func (p *githubPoll) finish(ctx context.Context, w githubWatch, events []github.
 		return nil
 	}
 	text := fmt.Sprintf("Routine %q · GitHub: some events may be missed while Handful was off", w.RoutineName)
-	_, err := p.s.AppendEntry(ctx, w.BotID, KindEvent, "", map[string]string{"type": "routine-missed", "text": text})
+	_, err = p.s.AppendEntry(ctx, w.BotID, KindEvent, "", map[string]string{"type": "routine-missed", "text": text})
 	return err
+}
+
+// githubMark returns the ids of the first page of events, newest first.
+func githubMark(events []github.Event) []int64 {
+	mark := []int64{}
+	for _, e := range events[:min(len(events), github.PageSize)] {
+		mark = append(mark, e.ID)
+	}
+	return mark
 }

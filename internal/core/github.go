@@ -101,7 +101,7 @@ func (spec GitHubTriggerSpec) check() (string, error) {
 
 // AddGitHubTrigger adds a GitHub trigger to routine routineID. It checks first that the GitHub
 // CLI login can read the repository, and refuses the trigger with the reason when it cannot.
-// The trigger runs on the events that come after it is saved.
+// The trigger runs on the events that GitHub lists after it is saved.
 func (s *Service) AddGitHubTrigger(ctx context.Context, routineID string, spec GitHubTriggerSpec) (GitHubTrigger, error) {
 	if _, err := s.GetRoutine(ctx, routineID); err != nil {
 		return GitHubTrigger{}, err
@@ -111,20 +111,19 @@ func (s *Service) AddGitHubTrigger(ctx context.Context, routineID string, spec G
 	if err != nil {
 		return GitHubTrigger{}, err
 	}
-	repo, err := s.githubRepo(ctx, spec.Repo)
+	start, err := s.githubStart(ctx, spec.Repo)
 	if err != nil {
 		return GitHubTrigger{}, err
 	}
-	now := s.nowMs()
 	var row db.GithubTrigger
 	err = s.inTx(ctx, func(q *db.Queries) (err error) {
-		if err := q.WatchGitHubRepo(ctx, repo); err != nil {
-			return fmt.Errorf("watch repository %s: %w", repo, err)
+		if err := q.WatchGitHubRepo(ctx, start.repo); err != nil {
+			return fmt.Errorf("watch repository %s: %w", start.repo, err)
 		}
 		row, err = q.CreateGitHubTrigger(ctx, db.CreateGitHubTriggerParams{
-			ID: uuid.NewString(), RoutineID: routineID, Repo: repo, Category: spec.Category, Action: spec.Action, Filters: filters,
+			ID: uuid.NewString(), RoutineID: routineID, Repo: start.repo, Category: spec.Category, Action: spec.Action, Filters: filters,
 			SkipMine: boolInt(spec.SkipMine == nil || *spec.SkipMine), SkipBots: boolInt(spec.SkipBots == nil || *spec.SkipBots),
-			Since: now, CreatedAt: now, MaxTriggers: maxGitHubTriggers,
+			Mark: start.mark, Since: start.since, CreatedAt: s.nowMs(), MaxTriggers: maxGitHubTriggers,
 		})
 		if errors.Is(err, sql.ErrNoRows) {
 			return invalid("a routine can have at most %d GitHub triggers", maxGitHubTriggers)
@@ -148,30 +147,56 @@ func (s *Service) AddGitHubTrigger(ctx context.Context, routineID string, spec G
 	return triggers[i], nil
 }
 
-// githubRepo returns repo as GitHub spells it, or the reason why the GitHub CLI login cannot
-// read it.
-func (s *Service) githubRepo(ctx context.Context, repo string) (string, error) {
+// githubStart is where a new trigger starts on a repository's events.
+type githubStart struct {
+	// repo is the repository as GitHub spells it.
+	repo string
+	// mark is the trigger's first mark: a JSON array of the ids of the first page of events.
+	mark string
+	// since is the newest creation time on that page, or GitHub's time for an empty page, in
+	// Unix ms. It is GitHub's time, so a local clock that is wrong does not move it.
+	since int64
+}
+
+// githubStart reads where a new trigger on repo starts, or the reason why the GitHub CLI login
+// cannot read repo.
+func (s *Service) githubStart(ctx context.Context, repo string) (githubStart, error) {
 	if s.github == nil {
-		return "", conflict("this Handful server has no GitHub client")
+		return githubStart{}, conflict("this Handful server has no GitHub client")
 	}
 	var spelled string
+	var page github.Events
 	session, err := s.github.Open(ctx)
 	if err == nil {
 		spelled, err = session.Repo(ctx, repo)
 	}
+	if err == nil && githubRepoName.MatchString(spelled) {
+		page, err = session.Events(ctx, spelled, "", 1)
+	}
 	if errors.Is(err, github.ErrNoCLI) || errors.Is(err, github.ErrSignedOut) || errors.Is(err, github.ErrNoAccess) {
-		return "", invalid("%s", s.githubReason(err, repo))
+		return githubStart{}, invalid("%s", s.githubReason(err, repo))
 	}
 	if limit, ok := errors.AsType[*github.RateLimitError](err); ok {
-		return "", tooMany(fmt.Sprintf("GitHub's rate limit is reached until %s. Save the trigger after that.", limit.Until.In(s.Location()).Format("15:04")))
+		return githubStart{}, tooMany(fmt.Sprintf("GitHub's rate limit is reached until %s. Save the trigger after that.", limit.Until.In(s.Location()).Format("15:04")))
 	}
 	if err != nil {
-		return "", fmt.Errorf("check repository %s on GitHub: %w", repo, err)
+		return githubStart{}, fmt.Errorf("check repository %s on GitHub: %w", repo, err)
 	}
 	if !githubRepoName.MatchString(spelled) {
-		return "", fmt.Errorf("check repository %s on GitHub: GitHub named it %q", repo, spelled)
+		return githubStart{}, fmt.Errorf("check repository %s on GitHub: GitHub named it %q", repo, spelled)
 	}
-	return spelled, nil
+	mark, err := json.Marshal(githubMark(page.List))
+	if err != nil {
+		return githubStart{}, fmt.Errorf("encode the events of repository %s: %w", repo, err)
+	}
+	since := page.Date
+	if len(page.List) > 0 {
+		since = slices.MaxFunc(page.List, func(a, b github.Event) int { return a.CreatedAt.Compare(b.CreatedAt) }).CreatedAt
+	}
+	if since.IsZero() {
+		return githubStart{}, fmt.Errorf("check repository %s on GitHub: GitHub sent no events and no Date header", repo)
+	}
+	return githubStart{repo: spelled, mark: string(mark), since: since.UnixMilli()}, nil
 }
 
 // githubReason words why reading repo from GitHub failed with err, for the user.

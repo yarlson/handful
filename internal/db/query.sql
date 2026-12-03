@@ -249,8 +249,8 @@ DELETE FROM routine_tokens WHERE routine_id = ?;
 -- name: CreateGitHubTrigger :one
 -- The count and the insert are one statement, so concurrent saves cannot pass the limit
 -- together. No row comes back when the routine is at the limit.
-INSERT INTO github_triggers (id, routine_id, repo, category, action, filters, skip_mine, skip_bots, since, created_at)
-SELECT sqlc.arg(id), sqlc.arg(routine_id), sqlc.arg(repo), sqlc.arg(category), sqlc.arg(action), sqlc.arg(filters), sqlc.arg(skip_mine), sqlc.arg(skip_bots), sqlc.arg(since), sqlc.arg(created_at)
+INSERT INTO github_triggers (id, routine_id, repo, category, action, filters, skip_mine, skip_bots, mark, since, created_at)
+SELECT sqlc.arg(id), sqlc.arg(routine_id), sqlc.arg(repo), sqlc.arg(category), sqlc.arg(action), sqlc.arg(filters), sqlc.arg(skip_mine), sqlc.arg(skip_bots), sqlc.arg(mark), sqlc.arg(since), sqlc.arg(created_at)
 WHERE (SELECT COUNT(*) FROM github_triggers AS g WHERE g.routine_id = sqlc.arg(routine_id)) < CAST(sqlc.arg(max_triggers) AS INTEGER)
 RETURNING *;
 
@@ -273,7 +273,7 @@ DELETE FROM github_triggers WHERE id = ?;
 -- name: ListPolledGitHubTriggers :many
 -- The triggers of the routines that are not paused, by repository, with their repository's
 -- poll state.
-SELECT t.id, t.routine_id, t.repo, t.category, t.action, t.filters, t.skip_mine, t.skip_bots, t.after_id, t.since,
+SELECT t.id, t.routine_id, t.repo, t.category, t.action, t.filters, t.skip_mine, t.skip_bots, t.mark, t.since,
   ro.bot_id, ro.name AS routine_name, r.etag, r.next_poll_at, r.limited_until, r.checked_at
 FROM github_triggers t JOIN routines ro ON ro.id = t.routine_id JOIN github_repos r ON r.repo = t.repo
 WHERE ro.enabled = 1
@@ -286,9 +286,9 @@ UPDATE github_repos SET etag = ?, next_poll_at = ?, limited_until = ?, checked_a
 DELETE FROM github_repos WHERE repo NOT IN (SELECT repo FROM github_triggers);
 
 -- name: SetGitHubTriggerRead :exec
--- Trigger id read the events up to after_id; missed_at, when set, is when it found that some
+-- Trigger id read the events down to mark; missed_at, when set, is when it found that some
 -- events were gone from GitHub before it read them.
-UPDATE github_triggers SET after_id = MAX(after_id, sqlc.arg(after_id)), missed_at = COALESCE(sqlc.narg(missed_at), missed_at)
+UPDATE github_triggers SET mark = sqlc.arg(mark), missed_at = COALESCE(sqlc.narg(missed_at), missed_at)
 WHERE id = sqlc.arg(id);
 
 -- name: RestartPausedGitHubTriggers :exec

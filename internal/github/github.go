@@ -143,6 +143,8 @@ type Events struct {
 	ETag        string
 	// PollInterval is the least time GitHub asks for before the next poll.
 	PollInterval time.Duration
+	// Date is GitHub's time of the answer; zero when the answer has no valid Date header.
+	Date time.Time
 }
 
 // Events returns page page (from 1) of the events of repository repo. A non-empty etag asks
@@ -157,6 +159,9 @@ func (s *Session) Events(ctx context.Context, repo, etag string, page int) (Even
 	out := Events{NotModified: notModified, ETag: header.Get("ETag"), PollInterval: DefaultPollInterval}
 	if secs, err := strconv.Atoi(header.Get("X-Poll-Interval")); err == nil && secs > 0 {
 		out.PollInterval = time.Duration(secs) * time.Second
+	}
+	if date, err := http.ParseTime(header.Get("Date")); err == nil {
+		out.Date = date
 	}
 	for _, r := range raw {
 		if e, ok := r.event(); ok {

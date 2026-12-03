@@ -90,7 +90,7 @@ type GithubTrigger struct {
 	Filters   string        `json:"filters"`
 	SkipMine  int64         `json:"skip_mine"`
 	SkipBots  int64         `json:"skip_bots"`
-	AfterID   int64         `json:"after_id"`
+	Mark      string        `json:"mark"`
 	Since     int64         `json:"since"`
 	MissedAt  sql.NullInt64 `json:"missed_at"`
 	CreatedAt int64         `json:"created_at"`

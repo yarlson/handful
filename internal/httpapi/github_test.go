@@ -13,15 +13,19 @@ import (
 	"handful/internal/github"
 )
 
-// newGitHubHandler is a test handler whose GitHub knows only repository Owner/Repo.
+// newGitHubHandler is a test handler whose GitHub knows only repository Owner/Repo, which has
+// no events.
 func newGitHubHandler(t *testing.T) (http.Handler, core.Routine) {
 	t.Helper()
 	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.EqualFold(r.URL.Path, "/repos/owner/repo") {
+		var body any = map[string]string{"full_name": "Owner/Repo"}
+		if r.URL.Path == "/repos/Owner/Repo/events" {
+			body = []any{}
+		} else if !strings.EqualFold(r.URL.Path, "/repos/owner/repo") {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		if err := json.NewEncoder(w).Encode(map[string]string{"full_name": "Owner/Repo"}); err != nil {
+		if err := json.NewEncoder(w).Encode(body); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
 	}))

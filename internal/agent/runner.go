@@ -386,12 +386,6 @@ func (r *Runner) StopRun(ctx context.Context, id string) (bool, error) {
 			cancel = rt.cancel
 		}
 	}
-	var sessions []*session
-	for _, s := range r.sessions {
-		if s.key.run == id {
-			sessions = append(sessions, s)
-		}
-	}
 	stopped, err := true, error(nil)
 	if cancel == nil {
 		// Under r.mu, so dispatch cannot start the run between the check and the cancel.
@@ -400,9 +394,6 @@ func (r *Runner) StopRun(ctx context.Context, id string) (bool, error) {
 	r.mu.Unlock()
 	if cancel != nil {
 		cancel(errStoppedByUser)
-	}
-	for _, s := range sessions {
-		r.stopSession(s)
 	}
 	return stopped, err
 }

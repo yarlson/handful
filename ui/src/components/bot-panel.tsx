@@ -4,6 +4,10 @@ import { ChevronDown, History, Pencil, Play, Plus, Trash2, X } from "lucide-reac
 import {
   api,
   type Bot,
+  type GitHubCategory,
+  type GitHubFilter,
+  type GitHubTrigger,
+  type GitHubTriggerSpec,
   type Member,
   type Memory,
   type Routine,
@@ -67,6 +71,23 @@ import {
   type RoutineField,
 } from "@/lib/routines"
 import { runDuration } from "@/lib/runs"
+import {
+  ACTIONS,
+  CATEGORIES,
+  eventWords,
+  FIELDS,
+  filteredLine,
+  filterWords,
+  isYesNo,
+  MAX_FILTERS,
+  newDraft,
+  newFilter,
+  opsOf,
+  skipOff,
+  specOf,
+  withCategory,
+  withField,
+} from "@/lib/github-triggers"
 import { useNow } from "@/components/now"
 import { copyLabel, useCopy } from "@/components/copy"
 
@@ -454,6 +475,225 @@ export function TriggerUrlPanel({
   )
 }
 
+// GitHubTriggerForm makes a GitHub trigger for a routine. The server checks on save that the
+// GitHub CLI login can read the repository; its error shows in the form.
+export function GitHubTriggerForm({
+  onSave,
+  onCancel,
+}: {
+  onSave: (spec: GitHubTriggerSpec) => Promise<unknown>
+  onCancel: () => void
+}) {
+  const [draft, setDraft] = useState(newDraft)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const id = useId()
+  const edit = (d: GitHubTriggerSpec) => {
+    setDraft(d)
+    setError(null)
+  }
+  const editFilter = (i: number, f: GitHubFilter | null) =>
+    edit({ ...draft, filters: draft.filters.flatMap((g, j) => (j !== i ? [g] : f ? [f] : [])) })
+  const save = async () => {
+    setBusy(true)
+    try {
+      await onSave(specOf(draft))
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const fields = FIELDS[draft.category]
+  return (
+    <form
+      className="flex min-w-0 flex-col gap-3 text-sm"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void save()
+      }}
+    >
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={`${id}-repo`}>Repository</Label>
+        <Input
+          id={`${id}-repo`}
+          className="font-mono"
+          placeholder="owner/name"
+          value={draft.repo}
+          onChange={(e) => edit({ ...draft, repo: e.target.value })}
+        />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={`${id}-category`}>Event</Label>
+        <div className="flex gap-2">
+          <OptionSelect
+            id={`${id}-category`}
+            value={draft.category}
+            options={CATEGORIES}
+            onChange={(v) => edit(withCategory(draft, v as GitHubCategory))}
+          />
+          <OptionSelect
+            label="Action"
+            value={draft.action}
+            options={[
+              { value: "", label: "any action" },
+              ...ACTIONS[draft.category].map((a) => ({ value: a, label: a })),
+            ]}
+            onChange={(action) => edit({ ...draft, action })}
+          />
+        </div>
+      </div>
+      {fields.length > 0 && (
+        <fieldset className="flex min-w-0 flex-col gap-1.5">
+          <legend className="mb-1.5 text-sm font-medium">
+            Filters <span className="text-muted-foreground font-normal">(optional, all must match)</span>
+          </legend>
+          {draft.filters.map((f, i) => (
+            <div key={i} className="flex min-w-0 items-center gap-1">
+              <OptionSelect
+                label={`Filter ${i + 1} field`}
+                value={f.field}
+                options={fields}
+                onChange={(field) => editFilter(i, withField(f, field))}
+              />
+              <OptionSelect
+                label={`Filter ${i + 1} operator`}
+                value={f.op}
+                options={opsOf(f.field)}
+                onChange={(op) => editFilter(i, { ...f, op })}
+              />
+              {isYesNo(f.field) ? (
+                <OptionSelect
+                  label={`Filter ${i + 1} value`}
+                  value={f.value}
+                  options={[
+                    { value: "true", label: "true" },
+                    { value: "false", label: "false" },
+                  ]}
+                  onChange={(value) => editFilter(i, { ...f, value })}
+                />
+              ) : (
+                <Input
+                  aria-label={`Filter ${i + 1} value`}
+                  className="min-w-0"
+                  value={f.value}
+                  onChange={(e) => editFilter(i, { ...f, value: e.target.value })}
+                />
+              )}
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                aria-label={`Remove filter ${i + 1}`}
+                onClick={() => editFilter(i, null)}
+              >
+                <X />
+              </Button>
+            </div>
+          ))}
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            className="self-start"
+            disabled={draft.filters.length >= MAX_FILTERS}
+            onClick={() => edit({ ...draft, filters: [...draft.filters, newFilter(draft.category)] })}
+          >
+            <Plus /> Add filter
+          </Button>
+        </fieldset>
+      )}
+      <div className="flex flex-col gap-1">
+        <div className="flex items-center gap-2">
+          <Switch
+            id={`${id}-mine`}
+            checked={draft.skipMine}
+            aria-describedby={`${id}-mine-help`}
+            onCheckedChange={(skipMine) => edit({ ...draft, skipMine })}
+          />
+          <Label htmlFor={`${id}-mine`} className="font-normal">
+            Skip events by my GitHub account
+          </Label>
+        </div>
+        <p id={`${id}-mine-help`} className="text-muted-foreground text-xs">
+          Your own pull requests, merges, labels and issues will not start this routine. Your bots act as you on GitHub,
+          so this stops loops.
+        </p>
+      </div>
+      <div className="flex items-center gap-2">
+        <Switch
+          id={`${id}-bots`}
+          checked={draft.skipBots}
+          onCheckedChange={(skipBots) => edit({ ...draft, skipBots })}
+        />
+        <Label htmlFor={`${id}-bots`} className="font-normal">
+          Skip events by bot accounts
+        </Label>
+      </div>
+      {skipOff(draft) && (
+        <p className="text-xs font-medium">
+          Your bots act on GitHub as you. With this off, a bot's own action can start this routine again.
+        </p>
+      )}
+      <p className="text-muted-foreground text-xs">GitHub events reach Handful within minutes, sometimes hours.</p>
+      {error && (
+        <p role="alert" className="text-destructive text-xs">
+          {error}
+        </p>
+      )}
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={busy || !draft.repo.trim()}>
+          Save
+        </Button>
+      </DialogFooter>
+    </form>
+  )
+}
+
+// GitHubTriggerLine is one GitHub trigger in a routine's Triggers list: what it watches, the
+// state of its polls, how many events it filtered out today, and Remove.
+export function GitHubTriggerLine({
+  trigger: t,
+  routine,
+  onRemove,
+}: {
+  trigger: GitHubTrigger
+  routine: string
+  onRemove: () => void
+}) {
+  const words = `${t.repo}, ${eventWords(t)}`
+  return (
+    <li className="flex items-start gap-2">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <span className="[overflow-wrap:anywhere]">
+          GitHub: {words}
+          {t.filters.length > 0 && (
+            <span className="text-muted-foreground"> · where {t.filters.map(filterWords).join(", ")}</span>
+          )}
+        </span>
+        <span className="text-muted-foreground">
+          {t.state} · {filteredLine(t.filteredToday)}
+          {!t.skipMine && " · my account's events run it"}
+          {!t.skipBots && " · bot accounts' events run it"}
+        </span>
+        {t.note && <span className="font-medium">{t.note}</span>}
+      </div>
+      <Confirm
+        question="Remove this GitHub trigger? Its events stop starting this routine."
+        action="Remove"
+        onConfirm={onRemove}
+      >
+        <Button size="icon-xs" variant="ghost" aria-label={`Remove GitHub trigger: ${routine}, ${words}`}>
+          <Trash2 />
+        </Button>
+      </Confirm>
+    </li>
+  )
+}
+
 const menuItem =
   "focus:bg-accent focus:text-accent-foreground flex cursor-default items-center rounded-sm px-2 py-1.5 text-sm outline-none select-none"
 
@@ -468,6 +708,8 @@ export function RoutineItem({
   onDelete,
   onNewToken,
   onDeleteToken,
+  onAddGitHubTrigger,
+  onRemoveGitHubTrigger,
   onRead,
 }: {
   routine: Routine
@@ -479,6 +721,8 @@ export function RoutineItem({
   onDelete: () => void
   onNewToken: () => Promise<string>
   onDeleteToken: () => Promise<unknown>
+  onAddGitHubTrigger: (spec: GitHubTriggerSpec) => Promise<unknown>
+  onRemoveGitHubTrigger: (id: string) => void
   onRead: (r: Reading) => void
 }) {
   const words = scheduleInWords(r.schedule)
@@ -486,6 +730,7 @@ export function RoutineItem({
   const [history, setHistory] = useState(false)
   const [triggerUrl, setTriggerUrl] = useState(false)
   const [token, setToken] = useState<string | null>(null)
+  const [github, setGitHub] = useState(false)
   const triggers = useId()
   return (
     <div className="rounded-md border p-2 text-sm">
@@ -515,6 +760,9 @@ export function RoutineItem({
                 <DropdownMenu.Item className={menuItem} onSelect={onEdit}>
                   Schedule
                 </DropdownMenu.Item>
+                <DropdownMenu.Item className={menuItem} onSelect={() => setGitHub(true)}>
+                  GitHub event
+                </DropdownMenu.Item>
                 <DropdownMenu.Item className={menuItem} onSelect={() => setTriggerUrl(true)}>
                   Trigger URL
                 </DropdownMenu.Item>
@@ -522,7 +770,7 @@ export function RoutineItem({
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
         </div>
-        {r.schedule || r.triggerUrl ? (
+        {r.schedule || r.triggerUrl || r.githubTriggers.length > 0 ? (
           <ul aria-labelledby={triggers} className="flex flex-col gap-1">
             {r.schedule && (
               <li className="flex flex-wrap items-center gap-x-2">
@@ -549,6 +797,9 @@ export function RoutineItem({
                 </Button>
               </li>
             )}
+            {r.githubTriggers.map((t) => (
+              <GitHubTriggerLine key={t.id} trigger={t} routine={r.name} onRemove={() => onRemoveGitHubTrigger(t.id)} />
+            ))}
           </ul>
         ) : (
           <span>Runs only on Run now</span>
@@ -574,6 +825,23 @@ export function RoutineItem({
               await onDeleteToken()
               setToken(null)
             }}
+          />
+        </DialogContent>
+      </Dialog>
+      <Dialog open={github} onOpenChange={setGitHub}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>GitHub event: {r.name}</DialogTitle>
+            <DialogDescription className="sr-only">
+              Run the routine on each matching event of a GitHub repository.
+            </DialogDescription>
+          </DialogHeader>
+          <GitHubTriggerForm
+            onSave={async (spec) => {
+              await onAddGitHubTrigger(spec)
+              setGitHub(false)
+            }}
+            onCancel={() => setGitHub(false)}
           />
         </DialogContent>
       </Dialog>
@@ -808,7 +1076,7 @@ export function RoutineForm({
         <p id={`${id}-schedule-help`} className="text-muted-foreground text-xs">
           {text.schedule.trim() && words
             ? words
-            : "Five cron fields (minute, hour, day of month, month, weekday), such as 17 9 * * 1-5, or @daily, @hourly or @every 2h. Times are this computer's. Empty: the routine runs only on Run now."}
+            : "Five cron fields (minute, hour, day of month, month, weekday), such as 17 9 * * 1-5, or @daily, @hourly or @every 2h. Times are this computer's. Empty: no schedule."}
         </p>
         {fieldError("schedule")}
       </div>
@@ -903,6 +1171,11 @@ function RoutinesTab({ bot, version, onRead }: { bot: Bot; version: number; onRe
               await api.deleteRoutineToken(r.id)
               reload()
             }}
+            onAddGitHubTrigger={async (spec) => {
+              await api.addGitHubTrigger(r.id, spec)
+              reload()
+            }}
+            onRemoveGitHubTrigger={(id) => void act(() => api.deleteGitHubTrigger(r.id, id))}
             onRead={onRead}
           />
         ),

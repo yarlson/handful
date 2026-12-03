@@ -76,12 +76,7 @@ func (f GitHubFilter) compile(category string) (githubFilter, error) {
 			return githubFilter{}, invalid("filter %s takes only equals, with true or false", f.Field)
 		}
 	case f.Op == opIsOneOf || f.Op == opIsNotOneOf:
-		for v := range strings.SplitSeq(f.Value, ",") {
-			if v = strings.TrimSpace(v); v != "" {
-				out.list = append(out.list, v)
-			}
-		}
-		if len(out.list) == 0 {
+		if out.list = filterList(f.Value); len(out.list) == 0 {
 			return githubFilter{}, invalid("filter %s %s needs at least one value", f.Field, f.Op)
 		}
 	case f.Op == opMatchesRegex:
@@ -92,6 +87,17 @@ func (f GitHubFilter) compile(category string) (githubFilter, error) {
 		out.re = re
 	}
 	return out, nil
+}
+
+// filterList returns the values of comma-separated list, without blanks.
+func filterList(list string) []string {
+	var out []string
+	for v := range strings.SplitSeq(list, ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // matches reports whether item it passes the filter.

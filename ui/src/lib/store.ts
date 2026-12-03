@@ -11,6 +11,7 @@ import {
   type LinkEvent,
 } from "./connection"
 import { ChatWindows } from "./chat-windows"
+import { announceRunEntry } from "./runs"
 import { phoneSession } from "./session"
 import { transcriptStep, type TranscriptEvent, type TranscriptStatus } from "./transcript"
 import { mergeWindows, type PlanWindow } from "./usage-banner"
@@ -131,6 +132,8 @@ export function useHandful() {
       )
       // Stryker restore all
       chats.reconnected()
+      // Stryker disable next-line all: the event stream runs only in a browser; no unit test renders this hook
+      announceRunEntry(null)
       // Stryker disable next-line all: the event stream runs only in a browser; pair-e2e.mjs checks it
       setPairRev((n) => n + 1)
     })
@@ -160,7 +163,15 @@ export function useHandful() {
         setDrain(drainChanged(drain.current, ev.draining))
       } else if (ev.type === "tasks") {
         setBots((prev) => prev.map((b) => (b.id === ev.botId ? { ...b, tasks: ev.tasks } : b)))
+      } else if (
+        // Stryker disable next-line all: the event stream runs only in a browser; no unit test renders this hook
+        ev.type === "run-entry"
+      ) {
+        // Stryker disable next-line all: the event stream runs only in a browser; no unit test renders this hook
+        announceRunEntry(ev.entry)
       } else if (ev.type === "entry") {
+        // Stryker disable next-line all: the event stream runs only in a browser; no unit test renders this hook
+        announceRunEntry(ev.entry)
         chats.update(ev.botId, [ev.entry])
         // These entries can change whether a bot waits on the user (attention).
         if (ev.entry.kind === "approval" || ev.entry.kind === "bot" || ev.entry.kind === "user") scheduleBotsRefresh()

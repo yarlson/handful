@@ -57,9 +57,11 @@ RETURNING *;
 SELECT * FROM entries WHERE id = ?;
 
 -- name: ListEntriesBeforeSeq :many
--- A chat's newest entries below a seq, newest first.
+-- A chat's newest entries below a seq, newest first. The tool calls and events of an event run
+-- show only in the run's transcript.
 SELECT * FROM entries
-WHERE bot_id = ? AND seq < ?
+WHERE entries.bot_id = ? AND entries.seq < ?
+  AND NOT (kind IN ('activity', 'event') AND EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.turn_id = entries.turn_id))
 ORDER BY seq DESC
 LIMIT ?;
 
@@ -73,10 +75,19 @@ ORDER BY seq DESC
 LIMIT sqlc.arg(limit);
 
 -- name: ListEntriesAfterRev :many
+-- A chat's entries changed after a rev, without an event run's tool calls and events.
 SELECT * FROM entries
-WHERE bot_id = ? AND rev > ?
+WHERE entries.bot_id = ? AND entries.rev > ?
+  AND NOT (kind IN ('activity', 'event') AND EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.turn_id = entries.turn_id))
 ORDER BY rev
 LIMIT ?;
+
+-- name: ListTurnEntries :many
+-- One page of a turn's entries after a seq, in chat order.
+SELECT * FROM entries
+WHERE bot_id = sqlc.arg(bot_id) AND turn_id = sqlc.arg(turn_id) AND seq > sqlc.arg(after)
+ORDER BY seq
+LIMIT sqlc.arg(page);
 
 -- name: CountTurnReplies :one
 SELECT COUNT(*) FROM entries WHERE turn_id = ? AND kind = 'bot';
@@ -117,9 +128,10 @@ SELECT EXISTS (
 -- name: LinkRoutineTurn :exec
 INSERT INTO routine_turns (turn_id, routine_id) VALUES (?, ?);
 
--- name: CancelQueuedRoutineTurns :exec
+-- name: CancelQueuedRoutineTurns :many
 UPDATE turns SET status = 'interrupted', error = sqlc.arg(reason), finished_at = sqlc.arg(at)
-WHERE status = 'queued' AND id IN (SELECT turn_id FROM routine_turns WHERE routine_id = sqlc.arg(routine_id));
+WHERE status = 'queued' AND id IN (SELECT turn_id FROM routine_turns WHERE routine_id = sqlc.arg(routine_id))
+RETURNING id;
 
 -- name: ListQueuedTurnsPage :many
 -- One page of the queued turns in queue order: the leads' board turns when leads is 1, the
@@ -153,10 +165,59 @@ UPDATE routine_runs SET stop = ? WHERE turn_id = ?;
 
 -- name: ListUnreportedRoutineRuns :many
 -- The bot's event runs that ended and that its main session was not told of, oldest first.
-SELECT rr.turn_id, rr.routine_id, rr.routine_name, rr.started_by, rr.max_turns, rr.stop, t.status
+SELECT rr.turn_id, rr.routine_id, rr.routine_name, rr.started_by, rr.max_turns, rr.stop, t.status, t.error,
+  (SELECT COUNT(*) FROM entries e WHERE e.turn_id = rr.turn_id AND e.kind = 'approval'
+     AND json_extract(e.body, '$.status') IN ('denied', 'expired')) AS refused
 FROM routine_runs rr JOIN turns t ON t.id = rr.turn_id
 WHERE rr.bot_id = ? AND rr.reported = 0 AND t.status IN ('done', 'failed', 'interrupted')
 ORDER BY rr.created_at, rr.rowid
+LIMIT sqlc.arg(page);
+
+-- name: IsEventRun :one
+SELECT EXISTS (SELECT 1 FROM routine_runs WHERE turn_id = ?) AS event;
+
+-- name: GetEventRunState :one
+-- What event run turn_id's status is made of: its turn's state, the limit that stopped it, and
+-- its approval cards that wait (pending) or that refused a tool call (refused).
+SELECT rr.turn_id, rr.bot_id, rr.routine_id, rr.routine_name, rr.started_by, rr.max_turns, rr.stop, rr.created_at,
+  t.status, t.error, t.started_at, t.finished_at,
+  (SELECT COUNT(*) FROM entries e WHERE e.turn_id = rr.turn_id AND e.kind = 'approval'
+     AND json_extract(e.body, '$.status') = 'pending') AS pending,
+  (SELECT COUNT(*) FROM entries e WHERE e.turn_id = rr.turn_id AND e.kind = 'approval'
+     AND json_extract(e.body, '$.status') IN ('denied', 'expired')) AS refused
+FROM routine_runs rr JOIN turns t ON t.id = rr.turn_id
+WHERE rr.turn_id = ?;
+
+-- name: ListRoutineRunHistory :many
+-- The newest event runs of routine routine_id, newest first, with what their status is made of.
+SELECT rr.turn_id, rr.started_by, rr.max_turns, rr.stop, rr.created_at,
+  t.status, t.error, t.started_at, t.finished_at,
+  (SELECT COUNT(*) FROM entries e WHERE e.turn_id = rr.turn_id AND e.kind = 'approval'
+     AND json_extract(e.body, '$.status') = 'pending') AS pending,
+  (SELECT COUNT(*) FROM entries e WHERE e.turn_id = rr.turn_id AND e.kind = 'approval'
+     AND json_extract(e.body, '$.status') IN ('denied', 'expired')) AS refused
+FROM routine_runs rr JOIN turns t ON t.id = rr.turn_id
+WHERE rr.routine_id = sqlc.arg(routine_id)
+ORDER BY rr.created_at DESC, rr.rowid DESC
+LIMIT sqlc.arg(page);
+
+-- name: GetTurnPrompt :one
+SELECT prompt FROM turns WHERE id = ?;
+
+-- name: InsertRoutineSkip :exec
+INSERT INTO routine_skips (id, routine_id, started_by, created_at) VALUES (?, ?, ?, ?);
+
+-- name: TrimRoutineSkips :exec
+-- Deletes routine routine_id's skips but the newest keep.
+DELETE FROM routine_skips
+WHERE routine_skips.routine_id = sqlc.arg(routine_id) AND routine_skips.id NOT IN (
+  SELECT kept.id FROM routine_skips kept WHERE kept.routine_id = sqlc.arg(routine_id)
+  ORDER BY kept.created_at DESC, kept.rowid DESC LIMIT sqlc.arg(keep)
+);
+
+-- name: ListRoutineSkips :many
+SELECT * FROM routine_skips WHERE routine_id = sqlc.arg(routine_id)
+ORDER BY created_at DESC, rowid DESC
 LIMIT sqlc.arg(page);
 
 -- name: MarkRoutineRunsReported :exec
@@ -739,7 +800,7 @@ WHERE bot_id = sqlc.arg(bot_id) AND room_id = sqlc.arg(room_id) AND status IN ('
   AND (CASE WHEN board_role IN ('work', 'review') THEN board_role ELSE '' END) = sqlc.arg(role)
   AND (CASE WHEN board_role IN ('work', 'review') THEN item_id ELSE '' END) = sqlc.arg(item_id);
 
--- name: CancelTurn :exec
+-- name: CancelTurn :execrows
 UPDATE turns SET status = 'interrupted', error = ?, finished_at = ? WHERE id = ? AND status = 'queued';
 
 -- name: CancelQueuedItemTurns :exec

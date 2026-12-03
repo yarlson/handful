@@ -231,6 +231,13 @@ type RoutineRun struct {
 	CreatedAt    int64   `json:"created_at"`
 }
 
+type RoutineSkip struct {
+	ID        string `json:"id"`
+	RoutineID string `json:"routine_id"`
+	StartedBy string `json:"started_by"`
+	CreatedAt int64  `json:"created_at"`
+}
+
 type RoutineTurn struct {
 	TurnID    string `json:"turn_id"`
 	RoutineID string `json:"routine_id"`

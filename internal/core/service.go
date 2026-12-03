@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -178,6 +179,8 @@ type Service struct {
 	// routineZone is the time zone that the routines' upcoming runs were set in; nil until
 	// FireDueRoutines first runs.
 	routineZone atomic.Pointer[time.Location]
+	// runLines serializes the writes of the event runs' chat lines.
+	runLines sync.Mutex
 }
 
 // Option changes a new Service.
@@ -647,8 +650,7 @@ func (s *Service) appendEntryWithID(ctx context.Context, id, botID, kind, turnID
 		return Entry{}, fmt.Errorf("append %s entry to bot %s: %w", kind, botID, err)
 	}
 	e := toEntry(row)
-	s.hub.Publish(Event{Type: "entry", BotID: botID, Entry: &e})
-	return e, nil
+	return e, s.publishEntry(ctx, e)
 }
 
 // UpdateEntry replaces an entry's body. The entry gets a new rev.
@@ -665,8 +667,7 @@ func (s *Service) UpdateEntry(ctx context.Context, id string, body any) (Entry, 
 		return Entry{}, fmt.Errorf("update entry %s: %w", id, err)
 	}
 	e := toEntry(row)
-	s.hub.Publish(Event{Type: "entry", BotID: e.BotID, Entry: &e})
-	return e, nil
+	return e, s.publishEntry(ctx, e)
 }
 
 func (s *Service) GetEntry(ctx context.Context, id string) (Entry, error) {
@@ -1008,7 +1009,10 @@ func (s *Service) StartTurn(ctx context.Context, id string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("start turn %s: %w", id, err)
 	}
-	return n == 1, nil
+	if n != 1 {
+		return false, nil
+	}
+	return true, s.noteEventRun(ctx, id)
 }
 
 // FinishTurn records the final status ("done", "failed" or "interrupted").
@@ -1016,7 +1020,7 @@ func (s *Service) FinishTurn(ctx context.Context, id, status, errText string) er
 	if err := s.q.FinishTurn(ctx, db.FinishTurnParams{Status: status, Error: errText, FinishedAt: sql.NullInt64{Int64: s.nowMs(), Valid: true}, ID: id}); err != nil {
 		return fmt.Errorf("finish turn %s: %w", id, err)
 	}
-	return nil
+	return s.noteEventRun(ctx, id)
 }
 
 // RequeueTurn puts a running turn back in the queue, to run again from its start; its start
@@ -1025,7 +1029,7 @@ func (s *Service) RequeueTurn(ctx context.Context, id string) error {
 	if _, err := s.q.RequeueTurn(ctx, id); err != nil {
 		return fmt.Errorf("requeue turn %s: %w", id, err)
 	}
-	return nil
+	return s.noteEventRun(ctx, id)
 }
 
 // RecoverAfterRestart cleans up after a server stop: turns that were running
@@ -1038,6 +1042,9 @@ func (s *Service) RecoverAfterRestart(ctx context.Context) error {
 	}
 	for _, t := range toTurns(turns) {
 		if _, err := s.AppendEntry(ctx, t.Transcript(), KindEvent, t.ID, map[string]string{"type": "interrupted", "text": "The server restarted while this turn was running."}); err != nil {
+			return err
+		}
+		if err := s.noteEventRun(ctx, t.ID); err != nil {
 			return err
 		}
 	}

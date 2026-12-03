@@ -323,6 +323,7 @@ func TestABotPostRecordsTheModelAndEffortOfItsTurn(t *testing.T) {
 		{PostMeta{Model: "opus"}, map[string]any{"model": "opus"}},
 		{PostMeta{Effort: "low"}, map[string]any{"effort": "low"}},
 		{PostMeta{}, map[string]any{}},
+		{PostMeta{Routine: "Digest"}, map[string]any{"routine": "Digest"}},
 	} {
 		e, err := svc.AppendBotMessageWith(ctx, ana.ID, "t1", "Hi.", nil, false, false, c.meta)
 		if err != nil {
@@ -332,7 +333,7 @@ func TestABotPostRecordsTheModelAndEffortOfItsTurn(t *testing.T) {
 		if err := json.Unmarshal(e.Body, &body); err != nil {
 			t.Fatal(err)
 		}
-		for _, k := range []string{"model", "effort"} {
+		for _, k := range []string{"model", "effort", "routine"} {
 			if body[k] != c.want[k] {
 				t.Errorf("%+v: body[%s] = %v; want %v", c.meta, k, body[k], c.want[k])
 			}

@@ -168,6 +168,9 @@ func build(svc *core.Service, runner *agent.Runner, ui fs.FS, log *slog.Logger, 
 	mux.HandleFunc("PATCH /api/routines/{id}", s.updateRoutine)
 	mux.HandleFunc("POST /api/routines/{id}/run", s.runRoutine)
 	mux.HandleFunc("DELETE /api/routines/{id}", s.deleteRoutine)
+	mux.HandleFunc("GET /api/routines/{id}/runs", s.routineRuns)
+	mux.HandleFunc("GET /api/runs/{id}", s.eventRun)
+	mux.HandleFunc("POST /api/runs/{id}/stop", s.stopRun)
 	mux.HandleFunc("GET /api/bots/{id}/grants", s.listGrants)
 	mux.HandleFunc("GET /api/bots/{id}/usage", s.turnUsage)
 	mux.HandleFunc("GET /api/plan-windows", s.planWindows)
@@ -948,6 +951,44 @@ func (s *server) deleteRoutine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// routineRuns returns a routine's run history, newest first.
+func (s *server) routineRuns(w http.ResponseWriter, r *http.Request) {
+	runs, err := s.svc.RoutineRunHistory(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, runs)
+}
+
+// eventRun returns an event run with its entries after the seq in after.
+func (s *server) eventRun(w http.ResponseWriter, r *http.Request) {
+	var after int64
+	if query := r.URL.Query(); query.Has("after") {
+		var err error
+		if after, err = strconv.ParseInt(query.Get("after"), 10, 64); err != nil || after < 0 {
+			s.fail(w, r, fmt.Errorf("%w: after must be a seq of 0 or more", core.ErrInvalid))
+			return
+		}
+	}
+	run, err := s.svc.EventRunTranscript(r.Context(), r.PathValue("id"), after)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, run)
+}
+
+// stopRun ends an event run, queued or running; stopped is false when it had already ended.
+func (s *server) stopRun(w http.ResponseWriter, r *http.Request) {
+	stopped, err := s.runner.StopRun(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"stopped": stopped})
 }
 
 func (s *server) listGrants(w http.ResponseWriter, r *http.Request) {

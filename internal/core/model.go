@@ -194,6 +194,8 @@ type PostMeta struct {
 	Question string
 	// GoalID is the task a question is about; deciding on the task closes it.
 	GoalID string
+	// Routine is the name of the routine whose event run wrote the post.
+	Routine string
 }
 
 // modelFlags is the set of bots with a model problem; it lives in memory.
@@ -260,5 +262,8 @@ func (m PostMeta) addTo(body map[string]any) {
 	}
 	if m.GoalID != "" {
 		body["goalId"] = m.GoalID
+	}
+	if m.Routine != "" {
+		body["routine"] = m.Routine
 	}
 }

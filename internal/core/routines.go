@@ -87,6 +87,20 @@ func (s *Service) parseSchedule(expr string) (cron.Schedule, error) {
 	return sched, nil
 }
 
+// nextRun returns the time of a routine's next scheduled run, after parse checks its schedule.
+// A routine with no schedule runs only on Run now, and a paused routine does not run, so
+// neither has one.
+func (s *Service) nextRun(schedule string, parse func(string) (cron.Schedule, error), enabled bool) (sql.NullInt64, error) {
+	if schedule == "" {
+		return sql.NullInt64{}, nil
+	}
+	sched, err := parse(schedule)
+	if err != nil || !enabled {
+		return sql.NullInt64{}, err
+	}
+	return sql.NullInt64{Int64: sched.Next(s.now()).UnixMilli(), Valid: true}, nil
+}
+
 // parseSavedSchedule parses a schedule that parseSchedule accepted when it was saved.
 func parseSavedSchedule(expr string) (cron.Schedule, error) {
 	sched, err := cronParser.Parse(strings.TrimSpace(expr))
@@ -120,15 +134,15 @@ func (s *Service) CreateRoutine(ctx context.Context, botID, name, prompt, schedu
 	if err != nil {
 		return Routine{}, err
 	}
-	sched, err := s.parseSchedule(schedule)
+	schedule = strings.TrimSpace(schedule)
+	next, err := s.nextRun(schedule, s.parseSchedule, true)
 	if err != nil {
 		return Routine{}, err
 	}
 	now := s.nowMs()
-	next := sched.Next(s.now()).UnixMilli()
 	row, err := s.q.CreateRoutine(ctx, db.CreateRoutineParams{
-		ID: uuid.NewString(), BotID: botID, Name: name, Prompt: prompt, Schedule: strings.TrimSpace(schedule),
-		Enabled: 1, NextRunAt: sql.NullInt64{Int64: next, Valid: true}, CreatedAt: now, UpdatedAt: now, MaxRoutines: maxRoutinesPerBot,
+		ID: uuid.NewString(), BotID: botID, Name: name, Prompt: prompt, Schedule: schedule,
+		Enabled: 1, NextRunAt: next, CreatedAt: now, UpdatedAt: now, MaxRoutines: maxRoutinesPerBot,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return Routine{}, invalid("a bot can have at most %d routines", maxRoutinesPerBot)
@@ -137,21 +151,30 @@ func (s *Service) CreateRoutine(ctx context.Context, botID, name, prompt, schedu
 		return Routine{}, fmt.Errorf("create routine %q for bot %s: %w", name, botID, err)
 	}
 	r := toRoutine(row, defaultLimits)
-	if _, err := s.AppendEntry(ctx, botID, KindEvent, "", map[string]string{"type": "routine-created", "text": fmt.Sprintf("Created routine %q (%s)", r.Name, r.Schedule)}); err != nil {
+	when := r.Schedule
+	if when == "" {
+		when = "runs only on Run now"
+	}
+	if _, err := s.AppendEntry(ctx, botID, KindEvent, "", map[string]string{"type": "routine-created", "text": fmt.Sprintf("Created routine %q (%s)", r.Name, when)}); err != nil {
 		return Routine{}, err
 	}
 	return r, nil
 }
 
 func (s *Service) GetRoutine(ctx context.Context, id string) (Routine, error) {
-	row, err := s.q.GetRoutine(ctx, id)
+	return getRoutine(ctx, s.q, id)
+}
+
+// getRoutine returns routine id, read with q.
+func getRoutine(ctx context.Context, q *db.Queries, id string) (Routine, error) {
+	row, err := q.GetRoutine(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Routine{}, notFound("routine", id)
 	}
 	if err != nil {
 		return Routine{}, fmt.Errorf("get routine %s: %w", id, err)
 	}
-	limits, err := s.routineLimits(ctx, id)
+	limits, err := routineLimits(ctx, q, id)
 	if err != nil {
 		return Routine{}, err
 	}
@@ -207,17 +230,11 @@ func (s *Service) UpdateRoutine(ctx context.Context, id string, p RoutinePatch, 
 	if schedule == cur.Schedule {
 		check = parseSavedSchedule
 	}
-	sched, err := check(schedule)
+	next, err := s.nextRun(schedule, check, enabled)
 	if err != nil {
 		return Routine{}, err
 	}
-	next := sql.NullInt64{}
-	enabledInt := int64(0)
-	if enabled {
-		enabledInt = 1
-		next = sql.NullInt64{Int64: sched.Next(s.now()).UnixMilli(), Valid: true}
-	}
-	row, err := s.storeRoutine(ctx, db.UpdateRoutineParams{Name: name, Prompt: prompt, Schedule: schedule, Enabled: enabledInt, NextRunAt: next, UpdatedAt: s.nowMs(), ID: id}, limits)
+	row, err := s.storeRoutine(ctx, db.UpdateRoutineParams{Name: name, Prompt: prompt, Schedule: schedule, Enabled: boolInt(enabled), NextRunAt: next, UpdatedAt: s.nowMs(), ID: id}, limits)
 	if err != nil {
 		return Routine{}, err
 	}
@@ -254,8 +271,9 @@ func (p RoutinePatch) applyTo(cur Routine) (name, prompt, schedule string, enabl
 // old version.
 func (s *Service) storeRoutine(ctx context.Context, arg db.UpdateRoutineParams, limits RoutineLimits) (db.Routine, error) {
 	var row db.Routine
+	var cancelled []string
 	err := s.inTx(ctx, func(q *db.Queries) (err error) {
-		if err := s.cancelRoutineRuns(ctx, q, arg.ID, "the routine changed"); err != nil {
+		if cancelled, err = s.cancelRoutineRuns(ctx, q, arg.ID, routineChanged); err != nil {
 			return err
 		}
 		if row, err = q.UpdateRoutine(ctx, arg); err != nil {
@@ -267,7 +285,10 @@ func (s *Service) storeRoutine(ctx context.Context, arg db.UpdateRoutineParams, 
 		}
 		return nil
 	})
-	return row, err
+	if err != nil {
+		return row, err
+	}
+	return row, s.noteEventRuns(ctx, cancelled)
 }
 
 // routineChanges names what differs between two versions of a routine.
@@ -312,8 +333,9 @@ func (s *Service) DeleteRoutine(ctx context.Context, id, byBot string) error {
 		return err
 	}
 	var n int64
-	err = s.inTx(ctx, func(q *db.Queries) error {
-		if err := s.cancelRoutineRuns(ctx, q, id, "the routine was deleted"); err != nil {
+	var cancelled []string
+	err = s.inTx(ctx, func(q *db.Queries) (err error) {
+		if cancelled, err = s.cancelRoutineRuns(ctx, q, id, "the routine was deleted"); err != nil {
 			return err
 		}
 		if n, err = q.DeleteRoutine(ctx, id); err != nil {
@@ -322,6 +344,9 @@ func (s *Service) DeleteRoutine(ctx context.Context, id, byBot string) error {
 		return nil
 	})
 	if err != nil {
+		return err
+	}
+	if err := s.noteEventRuns(ctx, cancelled); err != nil {
 		return err
 	}
 	if n == 0 {
@@ -383,12 +408,13 @@ func (s *Service) queueRoutineTurn(ctx context.Context, q *db.Queries, routineID
 }
 
 // cancelRoutineRuns ends the queued runs of routine id, which a change or a deletion made
-// stale: they hold the routine's old text, or a routine that is gone.
-func (s *Service) cancelRoutineRuns(ctx context.Context, q *db.Queries, id, reason string) error {
-	if err := q.CancelQueuedRoutineTurns(ctx, db.CancelQueuedRoutineTurnsParams{Reason: reason, At: sql.NullInt64{Int64: s.nowMs(), Valid: true}, RoutineID: id}); err != nil {
-		return fmt.Errorf("cancel the queued runs of routine %s: %w", id, err)
+// stale: they hold the routine's old text, or a routine that is gone. It returns their ids.
+func (s *Service) cancelRoutineRuns(ctx context.Context, q *db.Queries, id, reason string) ([]string, error) {
+	ids, err := q.CancelQueuedRoutineTurns(ctx, db.CancelQueuedRoutineTurnsParams{Reason: reason, At: sql.NullInt64{Int64: s.nowMs(), Valid: true}, RoutineID: id})
+	if err != nil {
+		return nil, fmt.Errorf("cancel the queued runs of routine %s: %w", id, err)
 	}
-	return nil
+	return ids, nil
 }
 
 // FireDueRoutines queues a turn for each enabled routine whose time has come

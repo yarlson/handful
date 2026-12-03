@@ -25,7 +25,7 @@ func TestADispatchThatReadTheQueueBeforeADrainStartsNothingAfterIt(t *testing.T)
 	h.svc.SetDraining(true)
 	// Run starts here, so it stops the turn's process at the end; its own dispatch sees the drain.
 	h.start(t)
-	started, full := h.runner.startTurns(ctx, turns)
+	started, full := h.runner.startTurns(ctx, turns, map[string]bool{})
 	if started != 0 || full || h.runner.Running(bot.ID) {
 		t.Fatalf("startTurns during the drain = %d started, full %v, running %v; want nothing started", started, full, h.runner.Running(bot.ID))
 	}

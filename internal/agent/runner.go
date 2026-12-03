@@ -93,6 +93,7 @@ type Runner struct {
 }
 
 type runningTurn struct {
+	id     string
 	cancel context.CancelCauseFunc // with errStoppedByUser when the user stops the turn
 	roomID string
 	work   bool   // a work or review turn on a step: not conversation
@@ -375,6 +376,28 @@ func (r *Runner) StopTurn(id string) bool {
 	return len(cancels) > 0 || len(waking) > 0
 }
 
+// StopRun ends event run id at once: a queued run is cancelled, and a running run's turn and
+// claude process stop. It returns false when the run had already ended.
+func (r *Runner) StopRun(ctx context.Context, id string) (bool, error) {
+	r.mu.Lock()
+	var cancel context.CancelCauseFunc
+	for _, rt := range r.running {
+		if rt.event && rt.id == id {
+			cancel = rt.cancel
+		}
+	}
+	stopped, err := true, error(nil)
+	if cancel == nil {
+		// Under r.mu, so dispatch cannot start the run between the check and the cancel.
+		stopped, err = r.svc.CancelEventRun(ctx, id)
+	}
+	r.mu.Unlock()
+	if cancel != nil {
+		cancel(errStoppedByUser)
+	}
+	return stopped, err
+}
+
 // CancelGoal stops the running turns that work for a goal, in every team,
 // and returns how many it stopped.
 func (r *Runner) CancelGoal(goalID string) int {
@@ -437,6 +460,9 @@ func (r *Runner) dispatch(ctx context.Context) {
 	if draining, _ := r.svc.Draining(); draining || ctx.Err() != nil || !r.PausedUntil().IsZero() {
 		return
 	}
+	// held holds the bots with a queued turn that may not start now; their event runs wait
+	// behind it.
+	held := map[string]bool{}
 	for _, leads := range []bool{true, false} {
 		// The turns this pass starts leave the queue, so the next page starts that many earlier.
 		for skip := 0; ; {
@@ -445,7 +471,7 @@ func (r *Runner) dispatch(ctx context.Context) {
 				r.log.Error("list queued turns", "err", err)
 				return
 			}
-			started, full := r.startTurns(ctx, turns)
+			started, full := r.startTurns(ctx, turns, held)
 			if full {
 				return
 			}
@@ -458,8 +484,10 @@ func (r *Runner) dispatch(ctx context.Context) {
 }
 
 // startTurns starts the turns that may start now, in order, until MaxParallel runs are active.
-// It returns how many it started, and true when it stopped at MaxParallel.
-func (r *Runner) startTurns(ctx context.Context, turns []core.Turn) (int, bool) {
+// An event run does not start while its bot is in held: an earlier turn of the bot waits. A turn
+// that may not start puts its bot in held. It returns how many it started, and true when it
+// stopped at MaxParallel.
+func (r *Runner) startTurns(ctx context.Context, turns []core.Turn, held map[string]bool) (int, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	started := 0
@@ -467,7 +495,11 @@ func (r *Runner) startTurns(ctx context.Context, turns []core.Turn) (int, bool) 
 		if r.activeLocked() >= r.cfg.MaxParallel {
 			return started, true
 		}
+		if t.Event && held[t.BotID] {
+			continue
+		}
 		if !r.mayStartLocked(ctx, t) {
+			held[t.BotID] = true
 			continue
 		}
 		ok, err := r.svc.StartTurn(ctx, t.ID)
@@ -499,7 +531,7 @@ func (r *Runner) activeLocked() int {
 // startLocked runs turn t, which StartTurn marked running. r.mu is held.
 func (r *Runner) startLocked(ctx context.Context, t core.Turn) {
 	turnCtx, cancel := context.WithCancelCause(ctx)
-	r.running[t.BotID] = runningTurn{cancel: cancel, roomID: t.RoomID, work: stepTurn(t), goalID: t.GoalID, board: boardTurn(t), event: t.Event, since: time.Now()}
+	r.running[t.BotID] = runningTurn{id: t.ID, cancel: cancel, roomID: t.RoomID, work: stepTurn(t), goalID: t.GoalID, board: boardTurn(t), event: t.Event, since: time.Now()}
 	r.publish(t.BotID, true)
 	if t.RoomID != "" {
 		r.publish(t.RoomID, true)
@@ -726,7 +758,7 @@ func interruption(cause error) (string, string) {
 	if errors.Is(cause, errStoppedByUser) {
 		return errStoppedByUser.Error(), "Stopped."
 	}
-	return "server stopped", "The server stopped while this turn was running."
+	return core.ServerStopped, "The server stopped while this turn was running."
 }
 
 // recordInterrupt writes the entry of a turn that was stopped, by the user or by the server
@@ -789,9 +821,14 @@ func (r *Runner) finishDelivery(ctx context.Context, bot core.Bot, t core.Turn, 
 	}
 }
 
-// finishEventRun records the limit that ended event run t, if one did. An event run has no
-// inbox, room or known prompt to mark, and its final text stays in its own session.
+// finishEventRun records event run t's final text in its transcript, and the limit that ended
+// it, if one did. An event run has no inbox, room or known prompt to mark.
 func (r *Runner) finishEventRun(ctx context.Context, t core.Turn, out outcome) {
+	if text := strings.TrimSpace(out.resultText); text != "" {
+		if _, err := r.svc.AppendEntry(ctx, t.BotID, core.KindEvent, t.ID, map[string]string{"type": "run-result", "text": text}); err != nil {
+			r.log.Error("record the final text of an event run", "turn", t.ID, "err", err)
+		}
+	}
 	if out.stop == "" {
 		return
 	}

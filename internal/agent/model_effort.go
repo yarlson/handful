@@ -142,10 +142,13 @@ func (r *Runner) ModelReport(botID, roomID string) (id string, mismatch bool) {
 }
 
 // postMeta is what a post of the run records: its resolved model and
-// effort, and the model ID that Claude Code reported.
+// effort, the model ID that Claude Code reported, and the routine of an event run.
 func (r *Runner) postMeta(rc runContext) core.PostMeta {
 	m := rc.Post
 	m.ModelID, _ = r.ModelReport(rc.BotID, rc.RoomID)
+	if rc.Event != nil {
+		m.Routine = rc.Event.RoutineName
+	}
 	return m
 }
 

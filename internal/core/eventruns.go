@@ -64,9 +64,9 @@ func toLimits(row db.RoutineLimit) RoutineLimits {
 	return RoutineLimits{MaxTurns: row.MaxTurns, MaxBudgetUSD: row.MaxBudgetUsd, AllowGrants: row.AllowGrants == 1}
 }
 
-// routineLimits returns the limits of routine id.
-func (s *Service) routineLimits(ctx context.Context, id string) (RoutineLimits, error) {
-	row, err := s.q.GetRoutineLimits(ctx, id)
+// routineLimits returns the limits of routine id, read with q.
+func routineLimits(ctx context.Context, q *db.Queries, id string) (RoutineLimits, error) {
+	row, err := q.GetRoutineLimits(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return defaultLimits, nil
 	}
@@ -84,31 +84,34 @@ type EventTrigger struct {
 	LastRunBy string
 }
 
-// StartEventRun queues an event run of routine id with text, and records it as the routine's
-// last run. It refuses a paused routine (ErrConflict), text over MaxEventText characters
-// (ErrInvalid) and a run past an hourly limit (ErrTooMany, with the time when the routine
-// accepts runs again). It returns the run's id, which is its turn's id.
+// StartEventRun queues an event run of routine id with text, records it as the routine's
+// last run and puts the run's line in the bot's chat. It refuses a paused routine
+// (ErrConflict), text over MaxEventText characters (ErrInvalid) and a run past an hourly limit
+// (ErrTooMany, with the time when the routine accepts runs again). It returns the run's id,
+// which is its turn's id.
 func (s *Service) StartEventRun(ctx context.Context, id string, trigger EventTrigger, text string) (string, error) {
-	r, err := s.GetRoutine(ctx, id)
-	if err != nil {
-		return "", err
-	}
-	if !r.Enabled {
-		return "", conflict("routine %q is paused; resume it to run it with text", r.Name)
-	}
 	if utf8.RuneCountInString(text) > MaxEventText {
 		return "", invalid("the text for this run must be at most %d characters", MaxEventText)
 	}
 	now := s.now()
-	t := Turn{BotID: r.BotID, Source: SourceRoutine, Event: true, Prompt: eventRunPrompt(r, trigger.StartedBy, text, now)}
 	var turnID string
-	err = s.inTx(ctx, func(q *db.Queries) (err error) {
+	// The routine is read in the transaction, so a pause or an edit that commits first is seen:
+	// it cancels only the runs queued before it.
+	err := s.inTx(ctx, func(q *db.Queries) (err error) {
+		r, err := getRoutine(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		if !r.Enabled {
+			return conflict("routine %q is paused; resume it to run it with text", r.Name)
+		}
 		if err := s.eventRunAllowed(ctx, q, r, now); err != nil {
 			return err
 		}
 		if err := q.SetRoutineLastRun(ctx, db.SetRoutineLastRunParams{LastRunAt: sql.NullInt64{Int64: now.UnixMilli(), Valid: true}, LastRunBy: sql.NullString{String: trigger.LastRunBy, Valid: true}, ID: r.ID}); err != nil {
 			return fmt.Errorf("record the run of routine %s: %w", r.ID, err)
 		}
+		t := Turn{BotID: r.BotID, Source: SourceRoutine, Event: true, Prompt: eventRunPrompt(r, trigger.StartedBy, text, now)}
 		if turnID, err = s.queueRoutineTurn(ctx, q, r.ID, t); err != nil {
 			return err
 		}
@@ -125,7 +128,7 @@ func (s *Service) StartEventRun(ctx context.Context, id string, trigger EventTri
 		return "", err
 	}
 	s.signalTurns()
-	return turnID, nil
+	return turnID, s.noteEventRun(ctx, turnID)
 }
 
 // eventRunAllowed refuses an event run of routine r at now past an hourly limit, with the time
@@ -251,7 +254,8 @@ func (s *Service) EndedEventRuns(ctx context.Context, botID string) ([]EventRunE
 	}
 	ends := make([]EventRunEnd, 0, len(rows))
 	for _, r := range rows {
-		ends = append(ends, EventRunEnd{ID: r.TurnID, RoutineID: r.RoutineID, RoutineName: r.RoutineName, StartedBy: r.StartedBy, Status: eventRunStatus(r.Status, r.Stop, r.MaxTurns)})
+		state := runState{status: r.Status, errText: r.Error, stop: r.Stop, maxTurns: r.MaxTurns, refused: r.Refused}
+		ends = append(ends, EventRunEnd{ID: r.TurnID, RoutineID: r.RoutineID, RoutineName: r.RoutineName, StartedBy: r.StartedBy, Status: state.words()})
 	}
 	return ends, nil
 }
@@ -265,19 +269,4 @@ func (s *Service) MarkEventRunsReported(ctx context.Context, ids []string) error
 		return fmt.Errorf("mark %d event runs as reported: %w", len(ids), err)
 	}
 	return nil
-}
-
-// eventRunStatus words how an event run ended, from its turn's status and the limit that
-// stopped it.
-func eventRunStatus(status, stop string, maxTurns int64) string {
-	switch stop {
-	case StopTurns:
-		return fmt.Sprintf("stopped at the limit (%d agent turns)", maxTurns)
-	case StopBudget:
-		return "stopped at the spending limit"
-	}
-	if status == "interrupted" {
-		return "cancelled"
-	}
-	return status
 }

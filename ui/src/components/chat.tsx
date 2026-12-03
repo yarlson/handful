@@ -61,6 +61,7 @@ import { ALWAYS_ON_COMPUTER, decidedOn, VIEW_ONLY } from "@/lib/phones"
 import { REACTIONS, toggled } from "@/lib/reactions"
 import { imageHost, isExternalLink, isLocalImage } from "@/lib/links"
 import { taskCommand } from "@/lib/task-command"
+import { openRun } from "@/lib/runs"
 import { answers, draftNonce, sendPlan } from "@/lib/send"
 import {
   endBrowse,
@@ -708,6 +709,7 @@ function EventLine({
       </div>
     )
   }
+  if (b.type === "event-run" && b.run) return <RunLine entry={entry} run={b.run} />
   const text = b.type === "renamed" ? `Renamed from ${b.from} to ${b.to}` : (b.text ?? b.type)
   if (b.type === "turn-failed") {
     return (
@@ -731,6 +733,48 @@ function EventLine({
       <span>
         <span className="opacity-60">·</span> <Stamp ms={entry.createdAt} />
       </span>
+    </div>
+  )
+}
+
+// RunLine is an event run's one line in its bot's chat. Its status changes in place, with the
+// line's entry; Stop shows while the run runs, to a phone that may chat too.
+function RunLine({ entry, run }: { entry: Extract<Entry, { kind: "event" }>; run: string }) {
+  const rights = useRights()
+  const [error, setError] = useState<string | null>(null)
+  const text = entry.body.text ?? ""
+  const stop = async () => {
+    setError(null)
+    try {
+      await api.stopRun(run)
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+  return (
+    <div className="text-muted-foreground flex flex-col items-center gap-1 text-xs">
+      <div className="flex max-w-full flex-wrap items-center justify-center gap-1.5">
+        <Play className="size-3.5 shrink-0" aria-hidden />
+        <span className="max-w-xl min-w-0 truncate" title={text}>
+          {text}
+        </span>
+        <span>
+          <span className="opacity-60">·</span> <Stamp ms={entry.createdAt} />
+        </span>
+        <Button size="xs" variant="outline" onClick={() => openRun(run)}>
+          Open run
+        </Button>
+        {!entry.body.ended && rights.send && (
+          <Button size="xs" variant="outline" onClick={() => void stop()}>
+            <Square /> Stop
+          </Button>
+        )}
+      </div>
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
     </div>
   )
 }
@@ -1032,6 +1076,9 @@ export function EntryView({
                 <span className={cn("min-w-0 truncate text-sm font-semibold", color.text)}>{speaker}</span>
               )}
               <Stamp ms={entry.createdAt} className="text-muted-foreground shrink-0 text-xs" />
+              {entry.body.routine && (
+                <span className="text-muted-foreground min-w-0 truncate text-xs">Routine "{entry.body.routine}"</span>
+              )}
               {open ? (
                 <Badge variant="attention">{stateLabel(qState)}</Badge>
               ) : (

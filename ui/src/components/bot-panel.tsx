@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react"
 import { RadioGroup as RadioGroupPrimitive } from "radix-ui"
-import { Pencil, Play, Plus, Trash2, X } from "lucide-react"
-import { api, type Bot, type Member, type Memory, type Routine, type RoutineLimits, type RoutineText } from "@/lib/api"
+import { History, Pencil, Play, Plus, Trash2, X } from "lucide-react"
+import {
+  api,
+  type Bot,
+  type Member,
+  type Memory,
+  type Routine,
+  type RoutineLimits,
+  type RoutineRun,
+  type RoutineText,
+} from "@/lib/api"
 import { ARTIFACT_KINDS, artifactAuthor } from "@/lib/artifacts"
 import { latestOnly } from "@/lib/latest"
 import { Badge } from "@/components/ui/badge"
@@ -57,6 +66,7 @@ import {
   type LimitsDraft,
   type RoutineField,
 } from "@/lib/routines"
+import { runDuration } from "@/lib/runs"
 import { useNow } from "@/components/now"
 import { copyLabel, useCopy } from "@/components/copy"
 
@@ -265,24 +275,88 @@ export function RunNowForm({ onRun, onCancel }: { onRun: (text: string) => Promi
   )
 }
 
-// RoutineItem is one routine: its name, prompt, schedule and next run, with its actions.
+// RunHistoryList is a routine's run history, newest first: each event run with its time,
+// trigger, status, duration and Open run, and each event that the hourly limit skipped.
+export function RunHistoryList({
+  runs,
+  when,
+  onOpen,
+}: {
+  runs: RoutineRun[]
+  when: (ms: number | null) => string
+  onOpen: (id: string) => void
+}) {
+  if (runs.length === 0) return <p className="text-muted-foreground text-xs">No runs yet.</p>
+  return (
+    <ul className="flex flex-col gap-1 text-xs">
+      {runs.map((run) => (
+        <li key={run.id} className="flex flex-wrap items-center gap-x-1.5">
+          <span>{when(run.createdAt)}</span>
+          <span aria-hidden>·</span>
+          <span className="text-muted-foreground min-w-0">{run.trigger}</span>
+          <span aria-hidden>·</span>
+          <span>{run.status}</span>
+          {runDuration(run.startedAt, run.finishedAt) && (
+            <>
+              <span aria-hidden>·</span>
+              <span className="text-muted-foreground">{runDuration(run.startedAt, run.finishedAt)}</span>
+            </>
+          )}
+          {!run.skipped && (
+            <Button size="xs" variant="ghost" className="ml-auto" onClick={() => onOpen(run.id)}>
+              Open run
+            </Button>
+          )}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function RunHistory({
+  routine,
+  version,
+  when,
+  onRead,
+}: {
+  routine: Routine
+  version: number
+  when: (ms: number | null) => string
+  onRead: (r: Reading) => void
+}) {
+  const { data, error } = useLoad(() => api.routineRuns(routine.id), `${routine.id}:${version}`)
+  return (
+    <section aria-label={`Runs: ${routine.name}`} className="mt-2 border-t pt-2">
+      {error && <p className="text-destructive text-xs">{error}</p>}
+      {data && <RunHistoryList runs={data} when={when} onOpen={(id) => onRead({ kind: "run", id })} />}
+    </section>
+  )
+}
+
+// RoutineItem is one routine: its name, prompt, schedule and next run, with its actions and its
+// run history.
 export function RoutineItem({
   routine: r,
   when,
+  version,
   onEnabled,
   onRun,
   onEdit,
   onDelete,
+  onRead,
 }: {
   routine: Routine
   when: (ms: number | null) => string
+  version: number
   onEnabled: (enabled: boolean) => void
   onRun: (text: string) => Promise<unknown>
   onEdit: () => void
   onDelete: () => void
+  onRead: (r: Reading) => void
 }) {
   const words = scheduleInWords(r.schedule)
   const [running, setRunning] = useState(false)
+  const [history, setHistory] = useState(false)
   return (
     <div className="rounded-md border p-2 text-sm">
       <div className="flex items-center gap-2">
@@ -291,14 +365,28 @@ export function RoutineItem({
       </div>
       <p className="text-muted-foreground mt-1 text-xs">{r.prompt}</p>
       <div className="mt-2 flex flex-wrap items-center gap-x-2 text-xs">
-        {words ? (
+        {!r.schedule ? (
+          <span>Runs only on Run now</span>
+        ) : words ? (
           <span title={r.schedule}>{words}</span>
         ) : (
           <code className="bg-sidebar-foreground/5 shrink-0 rounded-sm px-1 whitespace-nowrap">{r.schedule}</code>
         )}
-        <span className="text-muted-foreground min-w-0">{r.enabled ? `next ${when(r.nextRunAt)}` : "Paused"}</span>
+        {(r.schedule || !r.enabled) && (
+          <span className="text-muted-foreground min-w-0">{r.enabled ? `next ${when(r.nextRunAt)}` : "Paused"}</span>
+        )}
       </div>
       <div className="mt-1 flex items-center justify-end gap-1">
+        <Button
+          size="xs"
+          variant="ghost"
+          className="mr-auto"
+          aria-label={`Runs: ${r.name}`}
+          aria-expanded={history}
+          onClick={() => setHistory(!history)}
+        >
+          <History /> Runs
+        </Button>
         <Dialog open={running} onOpenChange={setRunning}>
           <DialogTrigger asChild>
             <Button size="xs" variant="ghost" aria-label={`Run now: ${r.name}`}>
@@ -330,6 +418,7 @@ export function RoutineItem({
           </Button>
         </Confirm>
       </div>
+      {history && <RunHistory routine={r} version={version} when={when} onRead={onRead} />}
     </div>
   )
 }
@@ -496,12 +585,17 @@ export function RoutineForm({
           rows={3}
           value={text.prompt}
           onChange={(e) => edit({ prompt: e.target.value })}
-          {...invalid("prompt")}
+          {...invalid("prompt", `${id}-prompt-help`)}
         />
+        <p id={`${id}-prompt-help`} className="text-muted-foreground text-xs">
+          Event text arrives in a routine-fire-payload block. Say in the prompt what to do with it.
+        </p>
         {fieldError("prompt")}
       </div>
       <div className="flex flex-col gap-1.5">
-        <Label htmlFor={`${id}-schedule`}>Schedule</Label>
+        <Label htmlFor={`${id}-schedule`}>
+          Schedule <span className="text-muted-foreground font-normal">(optional)</span>
+        </Label>
         <Input
           id={`${id}-schedule`}
           className="font-mono"
@@ -513,7 +607,7 @@ export function RoutineForm({
         <p id={`${id}-schedule-help`} className="text-muted-foreground text-xs">
           {text.schedule.trim() && words
             ? words
-            : "Five cron fields (minute, hour, day of month, month, weekday), such as 17 9 * * 1-5, or @daily, @hourly or @every 2h. Times are this computer's."}
+            : "Five cron fields (minute, hour, day of month, month, weekday), such as 17 9 * * 1-5, or @daily, @hourly or @every 2h. Times are this computer's. Empty: the routine runs only on Run now."}
         </p>
         {fieldError("schedule")}
       </div>
@@ -533,11 +627,7 @@ export function RoutineForm({
         <Button type="button" size="sm" variant="outline" onClick={onCancel}>
           Cancel
         </Button>
-        <Button
-          type="submit"
-          size="sm"
-          disabled={busy || !text.name.trim() || !text.prompt.trim() || !text.schedule.trim()}
-        >
+        <Button type="submit" size="sm" disabled={busy || !text.name.trim() || !text.prompt.trim()}>
           Save
         </Button>
       </div>
@@ -545,7 +635,7 @@ export function RoutineForm({
   )
 }
 
-function RoutinesTab({ bot, version }: { bot: Bot; version: number }) {
+function RoutinesTab({ bot, version, onRead }: { bot: Bot; version: number; onRead: (r: Reading) => void }) {
   const when = useWhen()
   const { data, error, reload, setError } = useLoad(() => api.routines(bot.id), `${bot.id}:${version}`)
   // editing is the id of the routine in its form, "new" for a new one, or null.
@@ -595,6 +685,7 @@ function RoutinesTab({ bot, version }: { bot: Bot; version: number }) {
             key={r.id}
             routine={r}
             when={when}
+            version={version}
             onEnabled={(v) => void act(() => api.updateRoutine(r.id, { enabled: v }))}
             onRun={async (text) => {
               await api.runRoutine(r.id, text)
@@ -602,6 +693,7 @@ function RoutinesTab({ bot, version }: { bot: Bot; version: number }) {
             }}
             onEdit={() => setEditing(r.id)}
             onDelete={() => void act(() => api.deleteRoutine(r.id))}
+            onRead={onRead}
           />
         ),
       )}
@@ -1200,7 +1292,7 @@ export function BotPanel({
   // tab is the tab asked for; the panel shows its first tab when it has no such tab.
   tab: PanelTab | null
   onTab: (tab: PanelTab) => void
-  // onRead opens an artifact or a skill in the reader.
+  // onRead opens an artifact, a skill or an event run in the reader.
   onRead: (r: Reading) => void
 }) {
   const rights = useRights()
@@ -1215,7 +1307,7 @@ export function BotPanel({
       case "memory":
         return <MemoryTab bot={bot} version={version} />
       case "routines":
-        return <RoutinesTab bot={bot} version={version} />
+        return <RoutinesTab bot={bot} version={version} onRead={onRead} />
       case "skills":
         return <SkillsTab bot={bot} version={version} onRead={onRead} />
       case "artifacts":

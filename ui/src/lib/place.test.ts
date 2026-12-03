@@ -28,6 +28,12 @@ test("a chat's address holds its panel tab, its reader and its post", () => {
     reading: { kind: "bot-skill", id: "notes" },
     post: null,
   })
+  assert.deepEqual(chatPlace(`/chat/${chat}`, "?tab=routines&run=t1"), {
+    chat,
+    tab: "routines",
+    reading: { kind: "run", id: "t1" },
+    post: null,
+  })
   assert.deepEqual(chatPlace(`/chat/${chat}`, "?post=e9"), { chat, tab: null, reading: null, post: "e9" })
 })
 
@@ -37,6 +43,10 @@ test("a tab that no panel has, and an empty post, count as none", () => {
 
 test("an artifact wins over a skill when an address has both", () => {
   assert.deepEqual(chatPlace(`/chat/${chat}`, "?skill=s&artifact=a")?.reading, { kind: "artifact", id: "a" })
+})
+
+test("a skill wins over a run when an address has both", () => {
+  assert.deepEqual(chatPlace(`/chat/${chat}`, "?run=t1&bot-skill=notes")?.reading, { kind: "bot-skill", id: "notes" })
 })
 
 test("an address that is not a chat's has no chat place", () => {
@@ -55,6 +65,7 @@ test("a chat's place reads back from its address", () => {
     { chat, tab: "skills" as const, reading: { kind: "skill" as const, id: "a b&c" }, post: null },
     { chat, tab: "skills" as const, reading: { kind: "bot-skill" as const, id: "notes" }, post: null },
     { chat, tab: null, reading: { kind: "artifact" as const, id: "x" }, post: "e/1?" },
+    { chat, tab: "routines" as const, reading: { kind: "run" as const, id: "t1" }, post: null },
   ]
   for (const p of places) {
     const url = new URL(chatUrl(p), "http://localhost")

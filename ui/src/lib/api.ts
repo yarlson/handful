@@ -70,6 +70,7 @@ export type BotBody = {
   model?: string // what the turn that wrote it asked for
   modelId?: string // what Claude Code reported running
   effort?: string
+  routine?: string // the routine of the event run that posted it; absent for other turns
 }
 export type AgentBody = {
   direction: "in" | "out"
@@ -80,7 +81,20 @@ export type AgentBody = {
   held?: boolean
   reactions?: string[]
 }
-export type EventBody = { type: string; text?: string; from?: string; to?: string; botId?: string }
+export type EventBody = {
+  type: string
+  text?: string
+  from?: string
+  to?: string
+  botId?: string
+  // An "event-run" line: the run (its turn id), its routine and trigger, and its status in words.
+  run?: string
+  routineId?: string
+  routine?: string
+  trigger?: string
+  status?: string
+  ended?: boolean
+}
 export type ActivityBody = {
   bot?: string
   botId?: string
@@ -150,6 +164,26 @@ export type Routine = {
 
 // RoutineLimits bound each event run of a routine; 0 turns a limit off.
 export type RoutineLimits = { maxTurns: number; maxBudgetUsd: number; allowGrants: boolean }
+
+// RoutineRun is one row of a routine's run history: an event run, or an event that the hourly
+// limit skipped (skipped, with no run to open). Times are Unix milliseconds.
+export type RoutineRun = {
+  id: string
+  botId: string
+  routineId: string
+  routine: string
+  trigger: string
+  status: string
+  ended: boolean
+  skipped: boolean
+  createdAt: number
+  startedAt: number | null
+  finishedAt: number | null
+}
+
+// RunTranscript is one page of an event run's transcript; prompt, the message the run started
+// with, comes on the first page only.
+export type RunTranscript = { run: RoutineRun; prompt?: string; entries: Entry[] }
 
 // RoutineText is what the user types for a routine.
 export type RoutineText = { name: string; prompt: string; schedule: string }
@@ -278,6 +312,7 @@ export type Connector = {
 
 export type ServerEvent =
   | { type: "entry"; botId: string; entry: Entry }
+  | { type: "run-entry"; botId: string; entry: Entry } // shown only in its event run's transcript
   | { type: "state"; botId: string; running: boolean }
   | { type: "tasks"; botId: string; tasks: BackgroundTask[] }
   | { type: "bots" }
@@ -504,6 +539,10 @@ export const api = {
   runRoutine: (id: string, text = "") =>
     request<{ turnId: string }>("POST", `/api/routines/${id}/run`, text.trim() ? { text } : {}),
   deleteRoutine: (id: string) => request<void>("DELETE", `/api/routines/${id}`),
+  routineRuns: (id: string) => request<RoutineRun[]>("GET", `/api/routines/${id}/runs`),
+  // run returns an event run with its entries after the seq after, at most RUN_PAGE of them.
+  run: (id: string, after = 0) => request<RunTranscript>("GET", `/api/runs/${id}${after ? `?after=${after}` : ""}`),
+  stopRun: (id: string) => request<{ stopped: boolean }>("POST", `/api/runs/${id}/stop`, {}),
   skills: () => request<Skill[]>("GET", "/api/skills"),
   skill: (id: string) => request<Skill>("GET", `/api/skills/${id}`),
   deleteSkill: (id: string) => request<void>("DELETE", `/api/skills/${id}`),

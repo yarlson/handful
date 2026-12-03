@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { assert, test } from "vitest"
-import type { Bot, Routine } from "@/lib/api"
+import type { Bot, Routine, RoutineRun } from "@/lib/api"
 import { failed, saved } from "@/lib/save"
 import {
   AllowedTools,
@@ -8,6 +8,7 @@ import {
   MemoryFact,
   RoutineForm,
   RoutineItem,
+  RunHistoryList,
   RunNowForm,
   SaveNote,
   SettingsTab,
@@ -207,10 +208,12 @@ const item = (r: Routine) =>
     <RoutineItem
       routine={r}
       when={() => "today"}
+      version={0}
       onEnabled={() => {}}
       onRun={async () => {}}
       onEdit={() => {}}
       onDelete={() => {}}
+      onRead={() => {}}
     />,
   )
 
@@ -242,6 +245,82 @@ test("a paused routine shows Paused instead of its next run", () => {
   const html = item({ ...routine, enabled: false })
   assert.include(html, "Paused")
   assert.notInclude(html, "next today")
+})
+
+test("a routine with no schedule says it runs only on Run now, and Paused when paused", () => {
+  const html = item({ ...routine, schedule: "", nextRunAt: null })
+  assert.include(html, "Runs only on Run now")
+  assert.notInclude(html, "next ")
+  assert.notInclude(html, "Paused")
+  assert.include(item({ ...routine, schedule: "", nextRunAt: null, enabled: false }), "Paused")
+})
+
+test("a routine's Runs button shows its run history on demand", () => {
+  assert.match(item(routine), /<button[^>]*aria-label="Runs: Brief"[^>]*aria-expanded="false"[^>]*>/)
+})
+
+const historyRun: RoutineRun = {
+  id: "run-1",
+  botId: "b1",
+  routineId: "r1",
+  routine: "Brief",
+  trigger: "started by the user, with Run now",
+  status: "done",
+  ended: true,
+  skipped: false,
+  createdAt: 1000,
+  startedAt: 2000,
+  finishedAt: 127_000,
+}
+
+test("the run history shows each run's time, trigger, status, duration and Open run", () => {
+  const html = renderToStaticMarkup(
+    <RunHistoryList
+      runs={[
+        historyRun,
+        {
+          ...historyRun,
+          id: "skip-1",
+          status: "skipped: hourly limit",
+          skipped: true,
+          startedAt: null,
+          finishedAt: null,
+        },
+        { ...historyRun, id: "run-0", status: "cancelled: routine changed", startedAt: null, finishedAt: 3000 },
+      ]}
+      when={(ms) => `at ${ms}`}
+      onOpen={() => {}}
+    />,
+  )
+  const rows = html.split("<li").slice(1)
+  assert.lengthOf(rows, 3)
+  for (const text of ["at 1000", "started by the user, with Run now", "done", "2 min 5 s", "Open run"]) {
+    assert.include(rows[0], text)
+  }
+  assert.include(rows[1], "skipped: hourly limit")
+  assert.notInclude(rows[1], "Open run", "a skipped event has no run to open")
+  assert.include(rows[2], "cancelled: routine changed")
+  assert.include(rows[2], "Open run")
+  assert.notInclude(rows[2], " s<", "a run that never started has no duration")
+})
+
+test("an empty run history says there are no runs", () => {
+  assert.include(renderToStaticMarkup(<RunHistoryList runs={[]} when={() => ""} onOpen={() => {}} />), "No runs yet.")
+})
+
+test("the routine form marks the schedule optional and says how event text arrives", () => {
+  const html = renderToStaticMarkup(<RoutineForm onSave={async () => {}} onCancel={() => {}} />)
+  assert.match(html, /<label[^>]*>Schedule <span[^>]*>\(optional\)<\/span><\/label>/)
+  assert.include(html, "Event text arrives in a routine-fire-payload block. Say in the prompt what to do with it.")
+  assert.match(html, /<textarea[^>]*aria-describedby="[^"]*-prompt-help"/)
+})
+
+test("a routine with a name and a prompt but no schedule can be saved", () => {
+  const html = renderToStaticMarkup(
+    <RoutineForm routine={{ ...routine, schedule: "" }} onSave={async () => {}} onCancel={() => {}} />,
+  )
+  assert.notMatch(html, /<button[^>]*type="submit"[^>]*disabled/)
+  assert.include(html, "Empty: the routine runs only on Run now.")
 })
 
 test("the routine form shows the routine and its schedule in words", () => {

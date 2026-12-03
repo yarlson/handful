@@ -594,7 +594,7 @@ func newHarnessWith(t *testing.T, mode, model, effort string) *harness {
 	// Bookkeeping after a turn logs only real failures: a check that logs
 	// without an error shows here.
 	t.Cleanup(func() {
-		for _, msg := range []string{"record turn failure", "record interrupt", "acknowledge inbox", "mark room seen", "record compaction", "drop missing session", "record the known prompt", "record the known prompt after compaction", "record turn usage", "record turn spend", "record plan windows", "mark event runs reported", "record the stop of an event run"} {
+		for _, msg := range []string{"record turn failure", "record interrupt", "acknowledge inbox", "mark room seen", "record compaction", "drop missing session", "record the known prompt", "record the known prompt after compaction", "record turn usage", "record turn spend", "record plan windows", "mark event runs reported", "record the stop of an event run", "record the final text of an event run"} {
 			if logs := h.logs.String(); strings.Contains(logs, `msg="`+msg+`"`) {
 				t.Errorf("the runner logged %q:\n%s", msg, logs)
 			}
@@ -4065,10 +4065,34 @@ func TestUpdateRoutineToolEditsPausesResumesAndDeletesOwnRoutines(t *testing.T) 
 	for _, action := range []string{"update", "pause", "resume", "delete", "run_now"} {
 		call(map[string]any{"action": action, "id": theirs.ID, "name": "Mine"}, true, "belongs to another bot")
 	}
+	call(map[string]any{"action": "create", "name": "Ad hoc", "prompt": "Check the inbox."}, true, "give the routine a schedule")
+	adHoc, err := h.svc.CreateRoutine(ctx, bot.ID, "Ad hoc", "Check the inbox.", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	call(map[string]any{"action": "list"}, false, `"Ad hoc" (id `+adHoc.ID+`, schedule "", runs only on Run now)`)
+	call(map[string]any{"action": "delete", "id": adHoc.ID}, false, "Deleted routine "+adHoc.ID+".")
 	call(map[string]any{"action": "delete", "id": r.ID}, false, "Deleted routine "+r.ID+".")
 	call(map[string]any{"action": "delete", "id": r.ID}, true, "")
 	call(map[string]any{"action": "list"}, false, "No routines.")
 	call(map[string]any{"action": "rename"}, true, "action must be create, update, pause, resume, delete, run_now or list")
+}
+
+func TestSystemPromptSaysWhichRoutinesRunOnlyOnRunNow(t *testing.T) {
+	t.Parallel()
+	next := time.Date(2026, 12, 4, 9, 17, 0, 0, time.UTC).UnixMilli()
+	got := systemPrompt(promptContext{Bot: core.Bot{ID: "me", Name: "Fixer"}, Now: time.Date(2026, 12, 3, 8, 0, 0, 0, time.UTC), Routines: []core.Routine{
+		{ID: "r1", Name: "Triage", Schedule: "17 9 * * *", Enabled: true, NextRunAt: &next},
+		{ID: "r2", Name: "Ad hoc", Enabled: true},
+	}})
+	for _, want := range []string{
+		"- id r1: \"Triage\", schedule \"17 9 * * *\" (enabled, next Fri Dec 4 09:17)\n",
+		"- id r2: \"Ad hoc\", schedule \"\" (enabled, runs only on Run now)\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("prompt lacks the routine line %q:\n%s", want, got)
+		}
+	}
 }
 
 func TestSystemPromptShowsAtMostMaxProfileFactsAndSaysHowManyMore(t *testing.T) {

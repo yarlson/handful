@@ -1005,7 +1005,7 @@ func (s *Service) GoalAllows(ctx context.Context, t Turn) (bool, error) {
 }
 
 func (s *Service) cancelTurn(ctx context.Context, id, reason string) error {
-	if err := s.q.CancelTurn(ctx, db.CancelTurnParams{Error: reason, FinishedAt: sql.NullInt64{Int64: s.nowMs(), Valid: true}, ID: id}); err != nil {
+	if _, err := s.q.CancelTurn(ctx, db.CancelTurnParams{Error: reason, FinishedAt: sql.NullInt64{Int64: s.nowMs(), Valid: true}, ID: id}); err != nil {
 		return fmt.Errorf("cancel turn %s: %w", id, err)
 	}
 	return nil

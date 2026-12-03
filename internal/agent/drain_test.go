@@ -63,7 +63,7 @@ func TestDrainModeLetsRunningTurnsFinishAndHoldsTheQueueUntilItEnds(t *testing.T
 		if err != nil {
 			t.Fatal(err)
 		}
-		if started, _ := h.runner.startTurns(ctx, queued); started != 0 {
+		if started, _ := h.runner.startTurns(ctx, queued, map[string]bool{}); started != 0 {
 			t.Fatalf("a dispatch during the drain started %d turns; want none", started)
 		}
 	}

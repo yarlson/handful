@@ -664,6 +664,57 @@ func TestRoutineEndpointsSetLimitsAndRunNowWithText(t *testing.T) {
 	}
 }
 
+func TestRunEndpointsShowAnEventRunStopItAndListItInTheHistory(t *testing.T) {
+	h, svc := newTestHandler(t)
+	ctx := context.Background()
+	bot, err := svc.CreateBot(ctx, "Standup", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := svc.CreateRoutine(ctx, bot.ID, "Daily", "Summarize yesterday.", "17 9 * * 1-5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := svc.RunRoutineForUser(ctx, r.ID, "Issue #12 was opened.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := do(h, "GET", "/api/runs/"+id, "", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"routine":"Daily","trigger":"started by the user, with Run now","status":"queued"`) || !strings.Contains(rec.Body.String(), `Issue #12 was opened.`) {
+		t.Fatalf("open run: %d %s; want 200 with the queued run and its message", rec.Code, rec.Body)
+	}
+	if rec := do(h, "GET", "/api/runs/"+id+"?after=x", "", nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("open run after x: %d; want 400", rec.Code)
+	}
+	if rec := do(h, "GET", "/api/runs/"+id+"?after=-1", "", nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("open run after -1: %d; want 400", rec.Code)
+	}
+	if rec := do(h, "GET", "/api/runs/"+id+"?after=0", "", nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `Issue #12 was opened.`) {
+		t.Fatalf("open run after 0: %d %s; want 200 with the run's message", rec.Code, rec.Body)
+	}
+	if rec := do(h, "GET", "/api/runs/missing", "", nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("open a missing run: %d; want 404", rec.Code)
+	}
+
+	if rec := do(h, "POST", "/api/runs/"+id+"/stop", "", jsonHeader); rec.Code != http.StatusOK || rec.Body.String() != `{"stopped":true}`+"\n" {
+		t.Fatalf("stop run: %d %s; want stopped", rec.Code, rec.Body)
+	}
+	if rec := do(h, "POST", "/api/runs/"+id+"/stop", "", jsonHeader); rec.Code != http.StatusOK || rec.Body.String() != `{"stopped":false}`+"\n" {
+		t.Fatalf("stop a cancelled run: %d %s; want not stopped", rec.Code, rec.Body)
+	}
+	if rec := do(h, "POST", "/api/runs/missing/stop", "", jsonHeader); rec.Code != http.StatusNotFound {
+		t.Fatalf("stop a missing run: %d; want 404", rec.Code)
+	}
+
+	rec = do(h, "GET", "/api/routines/"+r.ID+"/runs", "", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"id":"`+id+`"`) || !strings.Contains(rec.Body.String(), `"status":"cancelled"`) {
+		t.Fatalf("run history: %d %s; want the cancelled run", rec.Code, rec.Body)
+	}
+	if rec := do(h, "GET", "/api/routines/missing/runs", "", nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("history of a missing routine: %d; want 404", rec.Code)
+	}
+}
+
 func TestReactionEndpointAddsAndRemovesAReaction(t *testing.T) {
 	h, svc := newTestHandler(t)
 	ctx := context.Background()

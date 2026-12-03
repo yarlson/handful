@@ -162,6 +162,9 @@ A routine is a saved prompt that runs on a schedule even while the user is away.
 			if r.NextRunAt != nil {
 				state += ", next " + time.UnixMilli(*r.NextRunAt).In(loc).Format("Mon Jan 2 15:04")
 			}
+			if r.Schedule == "" {
+				state += ", runs only on Run now"
+			}
 		}
 		if last := lastRun(r, loc); last != "" {
 			state += ", " + last

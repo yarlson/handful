@@ -314,6 +314,8 @@ test("each setting's pending dot lands on its own section", () => {
     ...pendingSections(view({ [key]: v({ value: 2, running: 1, source: "file" }) })),
   ]
   assert.deepEqual(one("claude"), ["general"])
+  assert.deepEqual(one("codexAcp"), ["general"])
+  assert.deepEqual(one("agy"), ["general"])
   assert.deepEqual(one("effort"), ["general"])
   assert.deepEqual(one("helperModel"), ["general"])
   assert.deepEqual(one("idleCompaction"), ["general"])

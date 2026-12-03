@@ -266,6 +266,12 @@ test("settings and restart calls go to the server's routes with their bodies", a
   ])
 })
 
+test("the engines call asks the server which engine programs it finds", async () => {
+  const calls = stubFetch(200)
+  await api.engines()
+  assert.deepEqual(calls, [{ method: "GET", url: "/api/engines", body: undefined }])
+})
+
 test("phone access calls go to the server's routes with their bodies", async () => {
   const calls = stubFetch(200)
   await api.phone()

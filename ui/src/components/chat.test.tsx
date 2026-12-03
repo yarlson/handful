@@ -384,6 +384,54 @@ test("a reaction chip shows only its emoji and says it is the user's own", () =>
   assert.match(html, /<button[^>]*aria-label="Your 👍 reaction. Remove it"[^>]*>👍<\/button>/)
 })
 
+const runLine = (status: string, ended: boolean): Entry => ({
+  ...base,
+  id: "run-1",
+  turnId: "",
+  botId: solo.id,
+  kind: "event",
+  body: {
+    type: "event-run",
+    text: `Routine "Digest" · started by the user, with Run now · ${status}`,
+    run: "run-1",
+    routine: "Digest",
+    status,
+    ended,
+  },
+})
+
+test("an event run's line shows its text with Open run, and Stop while the run runs", () => {
+  const running = renderToStaticMarkup(<EntryView entry={runLine("running", false)} chat={solo} skillIds={[]} />)
+  assert.include(running, "Routine &quot;Digest&quot; · started by the user, with Run now · running")
+  assert.match(running, /<button[^>]*>Open run<\/button>/)
+  assert.match(running, /<button[^>]*>.*Stop<\/button>/)
+  const cancelled = renderToStaticMarkup(<EntryView entry={runLine("cancelled", true)} chat={solo} skillIds={[]} />)
+  assert.include(cancelled, "Run now · cancelled")
+  assert.match(cancelled, /<button[^>]*>Open run<\/button>/)
+  assert.notInclude(cancelled, "Stop")
+})
+
+test("an event run's line on a view-only phone offers Open run but no Stop", () => {
+  session.phone = true
+  session.scope = "view"
+  const html = renderToStaticMarkup(<EntryView entry={runLine("running", false)} chat={solo} skillIds={[]} />)
+  assert.match(html, /<button[^>]*>Open run<\/button>/)
+  assert.notInclude(html, "Stop")
+})
+
+test("a post of an event run names its routine; another post names none", () => {
+  const fromRun: Entry = {
+    ...post(solo),
+    kind: "bot",
+    body: { text: "Two new issues.", fallback: false, routine: "Digest" },
+  }
+  assert.include(
+    renderToStaticMarkup(<EntryView entry={fromRun} chat={solo} skillIds={[]} />),
+    "Routine &quot;Digest&quot;",
+  )
+  assert.notInclude(renderToStaticMarkup(<EntryView entry={post(solo)} chat={solo} skillIds={[]} />), "Routine")
+})
+
 test("a post's time is a time element that a focus or a hover opens the full date of", () => {
   const html = renderToStaticMarkup(
     <EntryView entry={{ ...post(solo), createdAt: Date.parse("2026-11-13T12:05:00Z") }} chat={solo} skillIds={[]} />,

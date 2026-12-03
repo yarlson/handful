@@ -1,13 +1,14 @@
 // A chat's address: /chat/<bot id>, with what else is open in the query: the panel's tab
-// (?tab=), an artifact, a shared skill or the bot's own skill in the reader (?artifact=, ?skill=
-// or ?bot-skill=), and a post to show (?post=). Bot and entry ids are UUIDs; a skill id is made
-// from its name.
+// (?tab=), an artifact, a shared skill, the bot's own skill or an event run in the reader
+// (?artifact=, ?skill=, ?bot-skill= or ?run=), and a post to show (?post=). Bot, entry and run ids
+// are UUIDs; a skill id is made from its name.
 
 export const PANEL_TABS = ["board", "members", "memory", "routines", "skills", "artifacts", "settings"] as const
 export type PanelTab = (typeof PANEL_TABS)[number]
 
-// Reading is what the reader shows: an artifact, a shared skill or the chat's own skill, by id.
-export type Reading = { kind: "artifact" | "skill" | "bot-skill"; id: string }
+// Reading is what the reader shows: an artifact, a shared skill, the chat's own skill or an event
+// run's transcript, by id.
+export type Reading = { kind: "artifact" | "skill" | "bot-skill" | "run"; id: string }
 
 export type ChatPlace = { chat: string; tab: PanelTab | null; reading: Reading | null; post: string | null }
 
@@ -23,13 +24,16 @@ export function chatPlace(pathname: string, search: string): ChatPlace | null {
   const artifact = q.get("artifact")
   const skill = q.get("skill")
   const botSkill = q.get("bot-skill")
+  const run = q.get("run")
   const reading: Reading | null = artifact
     ? { kind: "artifact", id: artifact }
     : skill
       ? { kind: "skill", id: skill }
       : botSkill
         ? { kind: "bot-skill", id: botSkill }
-        : null
+        : run
+          ? { kind: "run", id: run }
+          : null
   return { chat, tab, reading, post: q.get("post") || null }
 }
 

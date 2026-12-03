@@ -80,6 +80,8 @@ import {
 } from "@/lib/layout"
 import { chatPlace, chatUrl, lastChat, panelTabs, saveLastChat, type PanelTab, type Reading } from "@/lib/place"
 import { Reader } from "@/components/reader"
+import { RunView } from "@/components/run-view"
+import { OPEN_RUN } from "@/lib/runs"
 import { AreaBoundary } from "@/components/area-boundary"
 import { DiscardDialog, UnsavedEdits } from "@/components/leave"
 import { UsageBanner } from "@/components/usage-banner"
@@ -1004,7 +1006,7 @@ export function App() {
             ? "chat"
             : "empty"
   const reading = view === "chat" ? (place?.reading ?? null) : null
-  // openReader shows an artifact or a skill over the chat. A panel over the chat closes, also in
+  // openReader shows an artifact, a skill or an event run over the chat. A panel over the chat closes, also in
   // the address that Back returns to, and an inline panel stays on its tab.
   const openReader = (r: Reading) => {
     if (!selected) return
@@ -1022,6 +1024,12 @@ export function App() {
     const p = chatPlace(location.pathname, location.search)
     if (p) go(chatUrl({ ...p, reading: null }), "replace")
   }
+  // An event run's Open run, in its line in the chat, opens the run over the chat.
+  useEffect(() => {
+    const open = (e: Event) => openReader({ kind: "run", id: (e as CustomEvent<string>).detail })
+    window.addEventListener(OPEN_RUN, open)
+    return () => window.removeEventListener(OPEN_RUN, open)
+  })
   // post is a post that a link opened. The chat shows it once the server has it; a post the chat
   // doesn't have leaves the address and says so.
   const post = view === "chat" ? (place?.post ?? null) : null
@@ -1433,23 +1441,37 @@ export function App() {
                   close={{ label: "Back to chat", onClose: closeReader }}
                   className="bg-background absolute inset-0 z-20"
                 >
-                  <Reader
-                    key={`${reading.kind}:${reading.id}`}
-                    reading={reading}
-                    chat={bot.id}
-                    agents={agents}
-                    teams={teams}
-                    menu={menu}
-                    onClose={closeReader}
-                    onGone={() => {
-                      closeReader()
-                      setError("Not found. The linked artifact or skill was deleted or never existed.")
-                    }}
-                    onDeleted={() => {
-                      closeReader()
-                      setListsRev((n) => n + 1)
-                    }}
-                  />
+                  {reading.kind === "run" ? (
+                    <RunView
+                      key={reading.id}
+                      id={reading.id}
+                      chat={bot}
+                      menu={menu}
+                      onClose={closeReader}
+                      onGone={() => {
+                        closeReader()
+                        setError("Not found. The linked run was deleted or never existed.")
+                      }}
+                    />
+                  ) : (
+                    <Reader
+                      key={`${reading.kind}:${reading.id}`}
+                      reading={reading}
+                      chat={bot.id}
+                      agents={agents}
+                      teams={teams}
+                      menu={menu}
+                      onClose={closeReader}
+                      onGone={() => {
+                        closeReader()
+                        setError("Not found. The linked artifact or skill was deleted or never existed.")
+                      }}
+                      onDeleted={() => {
+                        closeReader()
+                        setListsRev((n) => n + 1)
+                      }}
+                    />
+                  )}
                 </AreaBoundary>
               )}
             </div>

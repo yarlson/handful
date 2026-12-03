@@ -85,6 +85,20 @@ test("routine calls go to the server's routes with their bodies", async () => {
   ])
 })
 
+test("event run calls go to the server's routes", async () => {
+  const calls = stubFetch(200)
+  await api.routineRuns("r1")
+  await api.run("t1")
+  await api.run("t1", 42)
+  await api.stopRun("t1")
+  assert.deepEqual(calls, [
+    { method: "GET", url: "/api/routines/r1/runs", body: undefined },
+    { method: "GET", url: "/api/runs/t1", body: undefined },
+    { method: "GET", url: "/api/runs/t1?after=42", body: undefined },
+    { method: "POST", url: "/api/runs/t1/stop", body: {} },
+  ])
+})
+
 test("task calls go to the server's routes with their bodies", async () => {
   const calls = stubFetch(200)
   await api.userTask("t1", { text: "Ship CSV export.", startNow: true })

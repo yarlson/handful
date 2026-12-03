@@ -73,6 +73,16 @@ func TestAnEventRunHasOneChatLineWhoseStatusChangesInPlace(t *testing.T) {
 		if got := lineOf(t, f.svc, id); got.Status != s.status || got.Text != `Routine "Digest" · started by the user, with Run now · `+s.status {
 			t.Fatalf("line = %+v; want status %q", got, s.status)
 		}
+		bots, err := f.svc.ListBots(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waiting := s.status == "waiting for your approval"
+		for _, b := range bots {
+			if b.ID == f.bot.ID && (b.Attention == AttentionApproval) != waiting {
+				t.Fatalf("bot attention while the line says %q = %q; want approval only while a card waits", s.status, b.Attention)
+			}
+		}
 	}
 	if !lineOf(t, f.svc, id).Ended {
 		t.Fatal("line of a done run is not ended")

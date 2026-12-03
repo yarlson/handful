@@ -29,18 +29,35 @@ test("a new trigger is any pull request event with no filter and both skips on",
 })
 
 test("the form offers the categories, actions and fields that the server takes", () => {
-  assert.deepEqual(
-    CATEGORIES.map((c) => c.label),
-    ["Pull request", "Issue", "Release"],
-  )
-  assert.deepEqual(ACTIONS.release, ["published"])
-  assert.include(ACTIONS.pull_request, "merged")
-  assert.notInclude(ACTIONS.issue, "merged")
-  assert.deepEqual(
-    FIELDS.issue.map((f) => f.value),
-    ["author", "title", "body", "labels"],
-  )
-  assert.deepEqual(FIELDS.release, [])
+  assert.deepEqual(CATEGORIES, [
+    { value: "pull_request", label: "Pull request" },
+    { value: "issue", label: "Issue" },
+    { value: "release", label: "Release" },
+  ])
+  assert.deepEqual(ACTIONS, {
+    pull_request: ["opened", "closed", "merged", "reopened", "assigned", "unassigned", "labeled", "unlabeled"],
+    issue: ["opened", "closed", "reopened", "assigned", "unassigned", "labeled", "unlabeled"],
+    release: ["published"],
+  })
+  assert.deepEqual(FIELDS, {
+    pull_request: [
+      { value: "author", label: "Author" },
+      { value: "title", label: "Title" },
+      { value: "body", label: "Body" },
+      { value: "base_branch", label: "Base branch" },
+      { value: "head_branch", label: "Head branch" },
+      { value: "labels", label: "Labels" },
+      { value: "is_draft", label: "Is draft" },
+      { value: "is_merged", label: "Is merged" },
+    ],
+    issue: [
+      { value: "author", label: "Author" },
+      { value: "title", label: "Title" },
+      { value: "body", label: "Body" },
+      { value: "labels", label: "Labels" },
+    ],
+    release: [],
+  })
 })
 
 test("is draft and is merged take only equals; other fields take every operator", () => {

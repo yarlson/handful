@@ -175,6 +175,7 @@ func TestAResumeThatCannotReadGitHubResumesAndShowsWhy(t *testing.T) {
 	if _, err := f.svc.UpdateRoutine(ctx, f.routine.ID, RoutinePatch{Enabled: &off}, ""); err != nil {
 		t.Fatal(err)
 	}
+	f.gh.add("PullRequestEvent", "opened", "bob", 9, f.at)
 	f.wait(time.Minute)
 	f.tokenErr = github.ErrSignedOut
 	r, err := f.svc.UpdateRoutine(ctx, f.routine.ID, RoutinePatch{Enabled: &on}, "")
@@ -203,8 +204,8 @@ func TestAResumeReadsEachRepositoryOnce(t *testing.T) {
 	f := newGitHubFixture(t)
 	ctx := context.Background()
 	f.trigger(t, f.routine.ID, prOpened)
-	f.trigger(t, f.routine.ID, GitHubTriggerSpec{Repo: "owner/repo", Category: github.KindIssue})
 	f.trigger(t, f.routine.ID, GitHubTriggerSpec{Repo: "owner/twin", Category: github.KindIssue})
+	f.trigger(t, f.routine.ID, GitHubTriggerSpec{Repo: "owner/twin", Category: github.KindPullRequest})
 	off, on := false, true
 	if _, err := f.svc.UpdateRoutine(ctx, f.routine.ID, RoutinePatch{Enabled: &off}, ""); err != nil {
 		t.Fatal(err)
@@ -228,5 +229,23 @@ func TestAResumeReadsEachRepositoryOnce(t *testing.T) {
 	}
 	if got := len(f.gh.reads()); got != 2 {
 		t.Errorf("event reads after a resume of a routine that runs = %d, want 2", got)
+	}
+}
+
+func TestARoutineRunsOnlyOnRunNowWhenItHasNoTrigger(t *testing.T) {
+	cases := []struct {
+		name string
+		r    Routine
+		want bool
+	}{
+		{"no trigger", Routine{}, true},
+		{"a schedule", Routine{Schedule: "0 9 * * *"}, false},
+		{"a trigger URL", Routine{TriggerURL: true}, false},
+		{"a GitHub trigger", Routine{GitHubTriggers: []GitHubTrigger{{Repo: "Owner/Repo"}}}, false},
+	}
+	for _, c := range cases {
+		if got := c.r.RunsOnlyOnRunNow(); got != c.want {
+			t.Errorf("%s: RunsOnlyOnRunNow() = %v, want %v", c.name, got, c.want)
+		}
 	}
 }

@@ -84,6 +84,10 @@ func TestUpdateRoutineAddsListsAndRemovesGitHubTriggersOfOwnRoutines(t *testing.
 	if strings.Contains(list, token) {
 		t.Errorf("list = %q; it shows the trigger URL's token", list)
 	}
+	if _, err := h.conn.ExecContext(ctx, `UPDATE github_triggers SET missed_at = 1 WHERE id = ?`, id[1]); err != nil {
+		t.Fatal(err)
+	}
+	call(map[string]any{"action": "list"}, false, "0 events filtered out today. Some events may be missed: more than GitHub keeps came while Handful was off.")
 
 	call(map[string]any{"action": "add_github_trigger", "id": r.ID, "repo": "owner/secret", "event": "issue"}, true, "Your GitHub login can't read owner/secret")
 	call(map[string]any{"action": "add_github_trigger", "id": r.ID, "repo": "owner/repo", "event": "release", "event_action": "opened"}, true, "a release trigger takes one of the actions published, or any")
@@ -132,4 +136,13 @@ func triggerLines(t *testing.T, h *harness, botID string) []string {
 		}
 	}
 	return out
+}
+
+func TestOneFilteredEventIsWordedInTheSingular(t *testing.T) {
+	t.Parallel()
+	for n, want := range map[int64]string{0: "0 events filtered out today", 1: "1 event filtered out today", 14: "14 events filtered out today"} {
+		if got := filteredToday(n); got != want {
+			t.Errorf("filteredToday(%d) = %q, want %q", n, got, want)
+		}
+	}
 }

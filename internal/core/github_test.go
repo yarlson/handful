@@ -12,8 +12,8 @@ import (
 	"handful/internal/github"
 )
 
-// chatTexts returns the texts of the chat events of type typ of bot botID, oldest first.
-func chatTexts(t *testing.T, svc *Service, botID, typ string) []string {
+// triggerLines returns the texts of the trigger-change lines in bot botID's chat, oldest first.
+func triggerLines(t *testing.T, svc *Service, botID string) []string {
 	t.Helper()
 	entries, err := svc.Entries(context.Background(), botID, 0, 1000)
 	if err != nil {
@@ -22,7 +22,7 @@ func chatTexts(t *testing.T, svc *Service, botID, typ string) []string {
 	var out []string
 	for _, e := range entries {
 		var body struct{ Type, Text string }
-		if json.Unmarshal(e.Body, &body) == nil && body.Type == typ {
+		if json.Unmarshal(e.Body, &body) == nil && body.Type == "routine-trigger" {
 			out = append(out, body.Text)
 		}
 	}
@@ -55,7 +55,7 @@ func TestABotsTriggerChangesPutALineInItsChat(t *testing.T) {
 		`Added a GitHub trigger to "Digest": Owner/Repo, release published; "Skip events by bot accounts" off`,
 		`Removed a GitHub trigger from "Digest": Owner/Repo, any issue event; filters: labels is one of "bug,crash"; "Skip events by my GitHub account" off`,
 	}
-	if got := chatTexts(t, f.svc, f.bot.ID, "routine-trigger"); !slices.Equal(got, want) {
+	if got := triggerLines(t, f.svc, f.bot.ID); !slices.Equal(got, want) {
 		t.Errorf("chat lines =\n%q\nwant\n%q", got, want)
 	}
 }
@@ -88,7 +88,7 @@ func TestABotsScheduleChangesAndDeletePutALineInItsChat(t *testing.T) {
 		`Removed the schedule from "Joke": 0 9 * * *`,
 		`Deleted routine "Joke"`,
 	}
-	if got := chatTexts(t, svc, bot.ID, "routine-trigger"); !slices.Equal(got, want) {
+	if got := triggerLines(t, svc, bot.ID); !slices.Equal(got, want) {
 		t.Errorf("chat lines =\n%q\nwant\n%q", got, want)
 	}
 }
@@ -108,7 +108,7 @@ func TestTheUsersTriggerChangesPutNoLineInTheChat(t *testing.T) {
 	if err := f.svc.DeleteGitHubTrigger(context.Background(), f.routine.ID, tr.ID, ""); err != nil {
 		t.Fatal(err)
 	}
-	if got := chatTexts(t, f.svc, f.bot.ID, "routine-trigger"); len(got) != 0 {
+	if got := triggerLines(t, f.svc, f.bot.ID); len(got) != 0 {
 		t.Errorf("chat lines = %q, want none", got)
 	}
 }
@@ -127,7 +127,7 @@ func TestATriggerIsDeletedOnlyThroughItsOwnRoutine(t *testing.T) {
 	if got := f.only(t, f.routine.ID).ID; got != tr.ID {
 		t.Errorf("trigger left = %s, want %s", got, tr.ID)
 	}
-	if got := chatTexts(t, f.svc, f.bot.ID, "routine-trigger"); len(got) != 0 {
+	if got := triggerLines(t, f.svc, f.bot.ID); len(got) != 0 {
 		t.Errorf("chat lines = %q, want none", got)
 	}
 }

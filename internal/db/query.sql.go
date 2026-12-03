@@ -763,6 +763,61 @@ func (q *Queries) CreateBot(ctx context.Context, arg CreateBotParams) (Bot, erro
 	return i, err
 }
 
+const createGitHubTrigger = `-- name: CreateGitHubTrigger :one
+INSERT INTO github_triggers (id, routine_id, repo, category, action, filters, skip_mine, skip_bots, since, created_at)
+SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
+WHERE (SELECT COUNT(*) FROM github_triggers AS g WHERE g.routine_id = ?2) < CAST(?11 AS INTEGER)
+RETURNING id, routine_id, repo, category, "action", filters, skip_mine, skip_bots, after_id, since, missed_at, created_at
+`
+
+type CreateGitHubTriggerParams struct {
+	ID          string `json:"id"`
+	RoutineID   string `json:"routine_id"`
+	Repo        string `json:"repo"`
+	Category    string `json:"category"`
+	Action      string `json:"action"`
+	Filters     string `json:"filters"`
+	SkipMine    int64  `json:"skip_mine"`
+	SkipBots    int64  `json:"skip_bots"`
+	Since       int64  `json:"since"`
+	CreatedAt   int64  `json:"created_at"`
+	MaxTriggers int64  `json:"max_triggers"`
+}
+
+// The count and the insert are one statement, so concurrent saves cannot pass the limit
+// together. No row comes back when the routine is at the limit.
+func (q *Queries) CreateGitHubTrigger(ctx context.Context, arg CreateGitHubTriggerParams) (GithubTrigger, error) {
+	row := q.db.QueryRowContext(ctx, createGitHubTrigger,
+		arg.ID,
+		arg.RoutineID,
+		arg.Repo,
+		arg.Category,
+		arg.Action,
+		arg.Filters,
+		arg.SkipMine,
+		arg.SkipBots,
+		arg.Since,
+		arg.CreatedAt,
+		arg.MaxTriggers,
+	)
+	var i GithubTrigger
+	err := row.Scan(
+		&i.ID,
+		&i.RoutineID,
+		&i.Repo,
+		&i.Category,
+		&i.Action,
+		&i.Filters,
+		&i.SkipMine,
+		&i.SkipBots,
+		&i.AfterID,
+		&i.Since,
+		&i.MissedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const createRoutine = `-- name: CreateRoutine :one
 INSERT INTO routines (id, bot_id, name, prompt, schedule, enabled, next_run_at, created_at, updated_at)
 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
@@ -896,6 +951,18 @@ DELETE FROM bots WHERE id = ?
 func (q *Queries) DeleteBot(ctx context.Context, id string) error {
 	_, err := q.db.ExecContext(ctx, deleteBot, id)
 	return err
+}
+
+const deleteGitHubTrigger = `-- name: DeleteGitHubTrigger :execrows
+DELETE FROM github_triggers WHERE id = ?
+`
+
+func (q *Queries) DeleteGitHubTrigger(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteGitHubTrigger, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const deleteInboxMessage = `-- name: DeleteInboxMessage :exec
@@ -1118,6 +1185,15 @@ func (q *Queries) FinishTurn(ctx context.Context, arg FinishTurnParams) error {
 		arg.FinishedAt,
 		arg.ID,
 	)
+	return err
+}
+
+const forgetUnwatchedGitHubRepos = `-- name: ForgetUnwatchedGitHubRepos :exec
+DELETE FROM github_repos WHERE repo NOT IN (SELECT repo FROM github_triggers)
+`
+
+func (q *Queries) ForgetUnwatchedGitHubRepos(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, forgetUnwatchedGitHubRepos)
 	return err
 }
 
@@ -1673,6 +1749,28 @@ func (q *Queries) GetTurnUserEntryBody(ctx context.Context, arg GetTurnUserEntry
 	return body, err
 }
 
+const gitHubEventHandled = `-- name: GitHubEventHandled :one
+SELECT EXISTS (
+  SELECT 1 FROM github_events
+  WHERE routine_id = ?1 AND event_id = ?2 AND (trigger_id = ?3 OR outcome <> 'filtered')
+)
+`
+
+type GitHubEventHandledParams struct {
+	RoutineID string `json:"routine_id"`
+	EventID   int64  `json:"event_id"`
+	TriggerID string `json:"trigger_id"`
+}
+
+// Whether trigger trigger_id handled event event_id, or another trigger of routine routine_id
+// ran it or skipped it at an hourly limit.
+func (q *Queries) GitHubEventHandled(ctx context.Context, arg GitHubEventHandledParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, gitHubEventHandled, arg.RoutineID, arg.EventID, arg.TriggerID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const hasQueuedRoutineTurn = `-- name: HasQueuedRoutineTurn :one
 SELECT EXISTS (
   SELECT 1 FROM routine_turns rt JOIN turns t ON t.id = rt.turn_id
@@ -1753,6 +1851,31 @@ type InsertArtifactTagParams struct {
 
 func (q *Queries) InsertArtifactTag(ctx context.Context, arg InsertArtifactTagParams) error {
 	_, err := q.db.ExecContext(ctx, insertArtifactTag, arg.ArtifactID, arg.Tag)
+	return err
+}
+
+const insertGitHubEvent = `-- name: InsertGitHubEvent :exec
+INSERT INTO github_events (trigger_id, event_id, routine_id, outcome, started_by, created_at) VALUES (?, ?, ?, ?, ?, ?)
+`
+
+type InsertGitHubEventParams struct {
+	TriggerID string `json:"trigger_id"`
+	EventID   int64  `json:"event_id"`
+	RoutineID string `json:"routine_id"`
+	Outcome   string `json:"outcome"`
+	StartedBy string `json:"started_by"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+func (q *Queries) InsertGitHubEvent(ctx context.Context, arg InsertGitHubEventParams) error {
+	_, err := q.db.ExecContext(ctx, insertGitHubEvent,
+		arg.TriggerID,
+		arg.EventID,
+		arg.RoutineID,
+		arg.Outcome,
+		arg.StartedBy,
+		arg.CreatedAt,
+	)
 	return err
 }
 
@@ -3081,6 +3204,77 @@ func (q *Queries) ListEntriesBeforeSeq(ctx context.Context, arg ListEntriesBefor
 	return items, nil
 }
 
+const listGitHubTriggers = `-- name: ListGitHubTriggers :many
+SELECT t.id, t.routine_id, t.repo, t.category, t.action, t.filters, t.skip_mine, t.skip_bots, t.missed_at, t.created_at,
+  r.limited_until, r.checked_at, r.error,
+  (SELECT COUNT(*) FROM github_events e WHERE e.trigger_id = t.id AND e.outcome = 'filtered' AND e.created_at >= ?1) AS filtered
+FROM github_triggers t JOIN github_repos r ON r.repo = t.repo
+WHERE t.routine_id = ?2
+ORDER BY t.created_at, t.rowid
+`
+
+type ListGitHubTriggersParams struct {
+	DayStart  int64  `json:"day_start"`
+	RoutineID string `json:"routine_id"`
+}
+
+type ListGitHubTriggersRow struct {
+	ID           string        `json:"id"`
+	RoutineID    string        `json:"routine_id"`
+	Repo         string        `json:"repo"`
+	Category     string        `json:"category"`
+	Action       string        `json:"action"`
+	Filters      string        `json:"filters"`
+	SkipMine     int64         `json:"skip_mine"`
+	SkipBots     int64         `json:"skip_bots"`
+	MissedAt     sql.NullInt64 `json:"missed_at"`
+	CreatedAt    int64         `json:"created_at"`
+	LimitedUntil int64         `json:"limited_until"`
+	CheckedAt    sql.NullInt64 `json:"checked_at"`
+	Error        string        `json:"error"`
+	Filtered     int64         `json:"filtered"`
+}
+
+// The triggers of routine routine_id, with their repository's poll state and the count of
+// the events that they dropped since day_start.
+func (q *Queries) ListGitHubTriggers(ctx context.Context, arg ListGitHubTriggersParams) ([]ListGitHubTriggersRow, error) {
+	rows, err := q.db.QueryContext(ctx, listGitHubTriggers, arg.DayStart, arg.RoutineID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListGitHubTriggersRow
+	for rows.Next() {
+		var i ListGitHubTriggersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RoutineID,
+			&i.Repo,
+			&i.Category,
+			&i.Action,
+			&i.Filters,
+			&i.SkipMine,
+			&i.SkipBots,
+			&i.MissedAt,
+			&i.CreatedAt,
+			&i.LimitedUntil,
+			&i.CheckedAt,
+			&i.Error,
+			&i.Filtered,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listGoalEvents = `-- name: ListGoalEvents :many
 SELECT id, goal_id, kind, actor_id, actor_name, text, created_at FROM goal_events WHERE goal_id = ? ORDER BY created_at, rowid
 `
@@ -3898,6 +4092,75 @@ func (q *Queries) ListPlanWindows(ctx context.Context) ([]PlanWindow, error) {
 			&i.ResetsAt,
 			&i.SurpassedThreshold,
 			&i.ReceivedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPolledGitHubTriggers = `-- name: ListPolledGitHubTriggers :many
+SELECT t.id, t.routine_id, t.repo, t.category, t.action, t.filters, t.skip_mine, t.skip_bots, t.after_id, t.since,
+  ro.bot_id, ro.name AS routine_name, r.etag, r.next_poll_at, r.limited_until, r.checked_at
+FROM github_triggers t JOIN routines ro ON ro.id = t.routine_id JOIN github_repos r ON r.repo = t.repo
+WHERE ro.enabled = 1
+ORDER BY t.repo, t.created_at, t.rowid
+`
+
+type ListPolledGitHubTriggersRow struct {
+	ID           string        `json:"id"`
+	RoutineID    string        `json:"routine_id"`
+	Repo         string        `json:"repo"`
+	Category     string        `json:"category"`
+	Action       string        `json:"action"`
+	Filters      string        `json:"filters"`
+	SkipMine     int64         `json:"skip_mine"`
+	SkipBots     int64         `json:"skip_bots"`
+	AfterID      int64         `json:"after_id"`
+	Since        int64         `json:"since"`
+	BotID        string        `json:"bot_id"`
+	RoutineName  string        `json:"routine_name"`
+	Etag         string        `json:"etag"`
+	NextPollAt   int64         `json:"next_poll_at"`
+	LimitedUntil int64         `json:"limited_until"`
+	CheckedAt    sql.NullInt64 `json:"checked_at"`
+}
+
+// The triggers of the routines that are not paused, by repository, with their repository's
+// poll state.
+func (q *Queries) ListPolledGitHubTriggers(ctx context.Context) ([]ListPolledGitHubTriggersRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPolledGitHubTriggers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPolledGitHubTriggersRow
+	for rows.Next() {
+		var i ListPolledGitHubTriggersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RoutineID,
+			&i.Repo,
+			&i.Category,
+			&i.Action,
+			&i.Filters,
+			&i.SkipMine,
+			&i.SkipBots,
+			&i.AfterID,
+			&i.Since,
+			&i.BotID,
+			&i.RoutineName,
+			&i.Etag,
+			&i.NextPollAt,
+			&i.LimitedUntil,
+			&i.CheckedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -4995,6 +5258,15 @@ func (q *Queries) PreviousTurnStart(ctx context.Context, arg PreviousTurnStartPa
 	return started, err
 }
 
+const pruneGitHubEvents = `-- name: PruneGitHubEvents :exec
+DELETE FROM github_events WHERE created_at < ?
+`
+
+func (q *Queries) PruneGitHubEvents(ctx context.Context, createdAt int64) error {
+	_, err := q.db.ExecContext(ctx, pruneGitHubEvents, createdAt)
+	return err
+}
+
 const pruneNotes = `-- name: PruneNotes :execrows
 DELETE FROM memories WHERE tier = 'note' AND created_at < ?
 `
@@ -5129,6 +5401,22 @@ func (q *Queries) RequeueTurn(ctx context.Context, id string) (int64, error) {
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const restartPausedGitHubTriggers = `-- name: RestartPausedGitHubTriggers :exec
+UPDATE github_triggers SET since = ?1
+WHERE routine_id = ?2 AND (SELECT enabled FROM routines WHERE id = ?2) = 0
+`
+
+type RestartPausedGitHubTriggersParams struct {
+	Since     int64  `json:"since"`
+	RoutineID string `json:"routine_id"`
+}
+
+// The triggers of routine routine_id start from since, if the routine is paused: it resumes.
+func (q *Queries) RestartPausedGitHubTriggers(ctx context.Context, arg RestartPausedGitHubTriggersParams) error {
+	_, err := q.db.ExecContext(ctx, restartPausedGitHubTriggers, arg.Since, arg.RoutineID)
+	return err
 }
 
 const returnToInbox = `-- name: ReturnToInbox :execrows
@@ -5367,6 +5655,49 @@ func (q *Queries) SetDecisionClock(ctx context.Context, arg SetDecisionClockPara
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const setGitHubRepo = `-- name: SetGitHubRepo :exec
+UPDATE github_repos SET etag = ?, next_poll_at = ?, limited_until = ?, checked_at = ?, error = ? WHERE repo = ?
+`
+
+type SetGitHubRepoParams struct {
+	Etag         string        `json:"etag"`
+	NextPollAt   int64         `json:"next_poll_at"`
+	LimitedUntil int64         `json:"limited_until"`
+	CheckedAt    sql.NullInt64 `json:"checked_at"`
+	Error        string        `json:"error"`
+	Repo         string        `json:"repo"`
+}
+
+func (q *Queries) SetGitHubRepo(ctx context.Context, arg SetGitHubRepoParams) error {
+	_, err := q.db.ExecContext(ctx, setGitHubRepo,
+		arg.Etag,
+		arg.NextPollAt,
+		arg.LimitedUntil,
+		arg.CheckedAt,
+		arg.Error,
+		arg.Repo,
+	)
+	return err
+}
+
+const setGitHubTriggerRead = `-- name: SetGitHubTriggerRead :exec
+UPDATE github_triggers SET after_id = MAX(after_id, ?1), missed_at = COALESCE(?2, missed_at)
+WHERE id = ?3
+`
+
+type SetGitHubTriggerReadParams struct {
+	AfterID  interface{}   `json:"after_id"`
+	MissedAt sql.NullInt64 `json:"missed_at"`
+	ID       string        `json:"id"`
+}
+
+// Trigger id read the events up to after_id; missed_at, when set, is when it found that some
+// events were gone from GitHub before it read them.
+func (q *Queries) SetGitHubTriggerRead(ctx context.Context, arg SetGitHubTriggerReadParams) error {
+	_, err := q.db.ExecContext(ctx, setGitHubTriggerRead, arg.AfterID, arg.MissedAt, arg.ID)
+	return err
 }
 
 const setGoalBudget = `-- name: SetGoalBudget :exec
@@ -6129,4 +6460,13 @@ func (q *Queries) WaitTeamBudget(ctx context.Context, arg WaitTeamBudgetParams) 
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const watchGitHubRepo = `-- name: WatchGitHubRepo :exec
+INSERT INTO github_repos (repo) VALUES (?) ON CONFLICT (repo) DO NOTHING
+`
+
+func (q *Queries) WatchGitHubRepo(ctx context.Context, repo string) error {
+	_, err := q.db.ExecContext(ctx, watchGitHubRepo, repo)
+	return err
 }

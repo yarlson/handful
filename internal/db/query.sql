@@ -246,6 +246,70 @@ ON CONFLICT (routine_id) DO UPDATE SET token_hash = excluded.token_hash, created
 -- name: DeleteRoutineToken :exec
 DELETE FROM routine_tokens WHERE routine_id = ?;
 
+-- name: CreateGitHubTrigger :one
+-- The count and the insert are one statement, so concurrent saves cannot pass the limit
+-- together. No row comes back when the routine is at the limit.
+INSERT INTO github_triggers (id, routine_id, repo, category, action, filters, skip_mine, skip_bots, since, created_at)
+SELECT sqlc.arg(id), sqlc.arg(routine_id), sqlc.arg(repo), sqlc.arg(category), sqlc.arg(action), sqlc.arg(filters), sqlc.arg(skip_mine), sqlc.arg(skip_bots), sqlc.arg(since), sqlc.arg(created_at)
+WHERE (SELECT COUNT(*) FROM github_triggers AS g WHERE g.routine_id = sqlc.arg(routine_id)) < CAST(sqlc.arg(max_triggers) AS INTEGER)
+RETURNING *;
+
+-- name: WatchGitHubRepo :exec
+INSERT INTO github_repos (repo) VALUES (?) ON CONFLICT (repo) DO NOTHING;
+
+-- name: ListGitHubTriggers :many
+-- The triggers of routine routine_id, with their repository's poll state and the count of
+-- the events that they dropped since day_start.
+SELECT t.id, t.routine_id, t.repo, t.category, t.action, t.filters, t.skip_mine, t.skip_bots, t.missed_at, t.created_at,
+  r.limited_until, r.checked_at, r.error,
+  (SELECT COUNT(*) FROM github_events e WHERE e.trigger_id = t.id AND e.outcome = 'filtered' AND e.created_at >= sqlc.arg(day_start)) AS filtered
+FROM github_triggers t JOIN github_repos r ON r.repo = t.repo
+WHERE t.routine_id = sqlc.arg(routine_id)
+ORDER BY t.created_at, t.rowid;
+
+-- name: DeleteGitHubTrigger :execrows
+DELETE FROM github_triggers WHERE id = ?;
+
+-- name: ListPolledGitHubTriggers :many
+-- The triggers of the routines that are not paused, by repository, with their repository's
+-- poll state.
+SELECT t.id, t.routine_id, t.repo, t.category, t.action, t.filters, t.skip_mine, t.skip_bots, t.after_id, t.since,
+  ro.bot_id, ro.name AS routine_name, r.etag, r.next_poll_at, r.limited_until, r.checked_at
+FROM github_triggers t JOIN routines ro ON ro.id = t.routine_id JOIN github_repos r ON r.repo = t.repo
+WHERE ro.enabled = 1
+ORDER BY t.repo, t.created_at, t.rowid;
+
+-- name: SetGitHubRepo :exec
+UPDATE github_repos SET etag = ?, next_poll_at = ?, limited_until = ?, checked_at = ?, error = ? WHERE repo = ?;
+
+-- name: ForgetUnwatchedGitHubRepos :exec
+DELETE FROM github_repos WHERE repo NOT IN (SELECT repo FROM github_triggers);
+
+-- name: SetGitHubTriggerRead :exec
+-- Trigger id read the events up to after_id; missed_at, when set, is when it found that some
+-- events were gone from GitHub before it read them.
+UPDATE github_triggers SET after_id = MAX(after_id, sqlc.arg(after_id)), missed_at = COALESCE(sqlc.narg(missed_at), missed_at)
+WHERE id = sqlc.arg(id);
+
+-- name: RestartPausedGitHubTriggers :exec
+-- The triggers of routine routine_id start from since, if the routine is paused: it resumes.
+UPDATE github_triggers SET since = sqlc.arg(since)
+WHERE routine_id = sqlc.arg(routine_id) AND (SELECT enabled FROM routines WHERE id = sqlc.arg(routine_id)) = 0;
+
+-- name: GitHubEventHandled :one
+-- Whether trigger trigger_id handled event event_id, or another trigger of routine routine_id
+-- ran it or skipped it at an hourly limit.
+SELECT EXISTS (
+  SELECT 1 FROM github_events
+  WHERE routine_id = sqlc.arg(routine_id) AND event_id = sqlc.arg(event_id) AND (trigger_id = sqlc.arg(trigger_id) OR outcome <> 'filtered')
+);
+
+-- name: InsertGitHubEvent :exec
+INSERT INTO github_events (trigger_id, event_id, routine_id, outcome, started_by, created_at) VALUES (?, ?, ?, ?, ?, ?);
+
+-- name: PruneGitHubEvents :exec
+DELETE FROM github_events WHERE created_at < ?;
+
 -- name: GetTurnByNonce :one
 SELECT * FROM turns WHERE bot_id = ? AND client_nonce = ?;
 

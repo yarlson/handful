@@ -23,6 +23,7 @@ import (
 	"github.com/google/uuid"
 
 	"handful/internal/db"
+	"handful/internal/github"
 )
 
 var (
@@ -181,6 +182,8 @@ type Service struct {
 	routineZone atomic.Pointer[time.Location]
 	// runLines serializes the writes of the event runs' chat lines.
 	runLines sync.Mutex
+	// github reads GitHub for the GitHub triggers; nil turns them off.
+	github *github.Client
 }
 
 // Option changes a new Service.

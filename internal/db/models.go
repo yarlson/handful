@@ -63,6 +63,39 @@ type Entry struct {
 	CreatedAt int64  `json:"created_at"`
 }
 
+type GithubEvent struct {
+	TriggerID string `json:"trigger_id"`
+	EventID   int64  `json:"event_id"`
+	RoutineID string `json:"routine_id"`
+	Outcome   string `json:"outcome"`
+	StartedBy string `json:"started_by"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+type GithubRepo struct {
+	Repo         string        `json:"repo"`
+	Etag         string        `json:"etag"`
+	NextPollAt   int64         `json:"next_poll_at"`
+	LimitedUntil int64         `json:"limited_until"`
+	CheckedAt    sql.NullInt64 `json:"checked_at"`
+	Error        string        `json:"error"`
+}
+
+type GithubTrigger struct {
+	ID        string        `json:"id"`
+	RoutineID string        `json:"routine_id"`
+	Repo      string        `json:"repo"`
+	Category  string        `json:"category"`
+	Action    string        `json:"action"`
+	Filters   string        `json:"filters"`
+	SkipMine  int64         `json:"skip_mine"`
+	SkipBots  int64         `json:"skip_bots"`
+	AfterID   int64         `json:"after_id"`
+	Since     int64         `json:"since"`
+	MissedAt  sql.NullInt64 `json:"missed_at"`
+	CreatedAt int64         `json:"created_at"`
+}
+
 type Goal struct {
 	ID            string `json:"id"`
 	TeamID        string `json:"team_id"`

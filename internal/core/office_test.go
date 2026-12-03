@@ -48,6 +48,37 @@ func testDocx(t *testing.T, extra ...zipEntry) []byte {
 	return testZip(t, append([]zipEntry{{"[Content_Types].xml", 1000}, {"word/document.xml", 5000}}, extra...)...)
 }
 
+// testOfficeFile builds an Office file of exactly size bytes: its content
+// types, its main part and a stored padding entry that fills it up.
+func testOfficeFile(t *testing.T, mainPart string, size int) []byte {
+	t.Helper()
+	build := func(padding int) []byte {
+		var buf bytes.Buffer
+		w := zip.NewWriter(&buf)
+		for _, name := range []string{"[Content_Types].xml", mainPart} {
+			if _, err := w.Create(name); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pw, err := w.CreateHeader(&zip.FileHeader{Name: "docProps/padding.bin", Method: zip.Store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pw.Write(make([]byte, padding)); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	data := build(size - len(build(0)))
+	if len(data) != size {
+		t.Fatalf("test Office file has %d bytes; want %d", len(data), size)
+	}
+	return data
+}
+
 const (
 	testE1 = " is not a file type Handful can attach: attach an image (PNG, JPEG, GIF, WebP), a video (MP4, WebM, QuickTime), a PDF, a text or code file, or a docx, xlsx or pptx file"
 	testE3 = " contains macros; Handful does not attach Office files with macros"

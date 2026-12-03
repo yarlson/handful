@@ -28,6 +28,7 @@ const (
 	MaxImageBytes  = 10 << 20
 	MaxVideoBytes  = 50 << 20
 	MaxPDFBytes    = 25 << 20
+	MaxOfficeBytes = 25 << 20
 	MaxTextBytes   = 5 << 20
 	MaxMediaBytes  = 100 << 20 // all files of one message together
 	maxFileNameLen = 120       // characters of a display name
@@ -41,6 +42,7 @@ const (
 	FileVideo
 	FilePDF
 	FileText
+	FileOffice
 )
 
 // fileType is a type of file that a message can carry: its kind, the
@@ -67,6 +69,14 @@ var mediaTypes = []fileType{
 
 var pdfType = fileType{FilePDF, ".pdf", "application/pdf", MaxPDFBytes}
 
+// officeTypes are the docx, xlsx and pptx files, which the server tells by the
+// entry names of their ZIP central directory.
+var officeTypes = []fileType{
+	{FileOffice, ".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", MaxOfficeBytes},
+	{FileOffice, ".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", MaxOfficeBytes},
+	{FileOffice, ".pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", MaxOfficeBytes},
+}
+
 // textExts are the extensions of the text and code files. Content cannot tell
 // them apart, so the name's extension decides. Every one is served as plain
 // text, so that no extension makes a browser run the file.
@@ -75,7 +85,7 @@ var textExts = strings.Fields("txt md log csv tsv json jsonl yaml yml toml ipynb
 // storedTypes maps the extension of a stored file to its type.
 var storedTypes = func() map[string]fileType {
 	types := map[string]fileType{pdfType.ext: pdfType}
-	for _, t := range mediaTypes {
+	for _, t := range append(mediaTypes, officeTypes...) {
 		types[t.ext] = t
 	}
 	for _, ext := range textExts {
@@ -104,8 +114,8 @@ func sniffMedia(data []byte) string {
 
 // typeOf decides the type of a file. The checks run in this order, and the
 // first match decides: an image or a video by its content, a PDF by its
-// content, then a text or code file by the extension of its name. So a PDF
-// named notes.txt is a PDF.
+// content, an Office file by its ZIP entry names, then a text or code file by
+// the extension of its name. So a PDF named notes.txt is a PDF.
 func typeOf(f mediaFile) (fileType, error) {
 	sniffed := sniffMedia(f.data)
 	for _, t := range mediaTypes {
@@ -116,14 +126,26 @@ func typeOf(f mediaFile) (fileType, error) {
 	if bytes.HasPrefix(f.data, []byte("%PDF-")) {
 		return pdfType, nil
 	}
+	ext, err := officeExt(f.label, f.data)
+	if err != nil {
+		return fileType{}, err
+	}
+	if ext != "" {
+		return storedTypes[ext], nil
+	}
 	t, ok := storedTypes[strings.ToLower(filepath.Ext(f.name))]
 	if !ok || t.kind != FileText {
-		return fileType{}, invalid("%s is not a file type Handful can attach: attach an image (PNG, JPEG, GIF, WebP), a video (MP4, WebM, QuickTime), a PDF, a text or code file, or a docx, xlsx or pptx file", f.label)
+		return fileType{}, notAttachable(f.label)
 	}
 	if !utf8.Valid(f.data) || bytes.ContainsRune(f.data, 0) {
 		return fileType{}, invalid("%s is not UTF-8 text; save it as UTF-8 and attach it again", f.label)
 	}
 	return t, nil
+}
+
+// notAttachable is the error for a file that matches no accepted kind.
+func notAttachable(label string) error {
+	return invalid("%s is not a file type Handful can attach: attach an image (PNG, JPEG, GIF, WebP), a video (MP4, WebM, QuickTime), a PDF, a text or code file, or a docx, xlsx or pptx file", label)
 }
 
 // displayName is the name a file is shown with: the part after the last / or

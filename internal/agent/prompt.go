@@ -928,7 +928,8 @@ func roomLine(e core.Entry, members []core.Member, mediaDir string) string {
 
 // attachClauses tell the model how to read each kind of attached file, in the
 // order the attachment line names them. Claude Code's Read tool shows an
-// image and a PDF to the model, but not a video.
+// image and a PDF to the model, but not a video, and it refuses an Office file
+// as binary.
 var attachClauses = []struct {
 	kinds []core.FileKind
 	text  string
@@ -936,6 +937,7 @@ var attachClauses = []struct {
 	{[]core.FileKind{core.FileImage}, "view an image with the Read tool"},
 	{[]core.FileKind{core.FileVideo}, "examine a video with a command-line tool such as ffmpeg"},
 	{[]core.FileKind{core.FilePDF, core.FileText}, "read a PDF, text or code file with the Read tool when you need its content"},
+	{[]core.FileKind{core.FileOffice}, "read a docx, xlsx or pptx file with a skill for its type if you have one, or with a command-line tool"},
 }
 
 // lineNameChars are the characters of a display name that would break the

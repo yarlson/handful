@@ -100,6 +100,7 @@ func TestMessageWithBadFilesIsRejectedAndStoresNothing(t *testing.T) {
 	pdfTooLarge := append([]byte("%PDF-1.7\n"), make([]byte, MaxPDFBytes-8)...)
 	textTooLarge := bytes.Repeat([]byte("a"), MaxTextBytes+1)
 	utf16 := []byte("\xff\xfeh\x00i\x00\n\x00")
+	officeTooLarge := testOfficeFile(t, "xl/workbook.xml", MaxOfficeBytes+1)
 	const notAttachable = " is not a file type Handful can attach: attach an image (PNG, JPEG, GIF, WebP), a video (MP4, WebM, QuickTime), a PDF, a text or code file, or a docx, xlsx or pptx file"
 	cases := []struct {
 		name    string
@@ -112,10 +113,15 @@ func TestMessageWithBadFilesIsRejectedAndStoresNothing(t *testing.T) {
 		{"video over 50 MB", "look", []Upload{{Name: "clip.mp4", Data: videoTooLarge}}, "clip.mp4 is larger than 50 MB"},
 		{"PDF over 25 MB", "look", []Upload{{Name: "big.pdf", Data: pdfTooLarge}}, "big.pdf is larger than 25 MB"},
 		{"text over 5 MB", "look", []Upload{{Name: "big.log", Data: textTooLarge}}, "big.log is larger than 5 MB"},
+		{"Office file over 25 MB", "look", []Upload{{Name: "big.xlsx", Data: officeTooLarge}}, "big.xlsx is larger than 25 MB"},
 		{"files over 100 MB together", "look", []Upload{videoAtLimit, videoAtLimit, pic}, "the files of a message are larger than 100 MB together"},
 		{"text file with no names sent", "look", []Upload{{Data: testPNG(t)}, {Data: []byte("hello, world")}}, "file 2" + notAttachable},
 		{"exe", "look", []Upload{{Name: "setup.exe", Data: []byte("MZ\x90\x00\x03\x00\x00\x00")}}, "setup.exe" + notAttachable},
 		{"zip", "look", []Upload{{Name: "src.zip", Data: []byte("PK\x03\x04\x14\x00\x00\x00")}}, "src.zip" + notAttachable},
+		{"ZIP archive", "look", []Upload{{Name: "src.zip", Data: testZip(t, zipEntry{"main.go", 10})}}, "src.zip" + notAttachable},
+		{"Word file with macros", "look", []Upload{{Name: "report.docm", Data: testDocx(t, zipEntry{"word/vbaProject.bin", 100})}}, "report.docm contains macros; Handful does not attach Office files with macros"},
+		{"Excel file with a macro sheet", "look", []Upload{{Name: "book.xlsx", Data: testZip(t, zipEntry{"[Content_Types].xml", 1}, zipEntry{"xl/workbook.xml", 1}, zipEntry{"xl/macrosheets/sheet1.xml", 1})}}, "book.xlsx contains macros; Handful does not attach Office files with macros"},
+		{"Office file that unpacks to 1 GB", "look", []Upload{{Name: "plan.docx", Data: testDocx(t, zipEntry{"word/media/image1.png", 1 << 30})}}, "plan.docx unpacks to more than 500 MB; Handful does not attach it"},
 		{"legacy Word", "look", []Upload{{Name: "memo.doc", Data: []byte("\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")}}, "memo.doc" + notAttachable},
 		{"html", "look", []Upload{{Name: "page.html", Data: []byte("<html><script>alert(1)</script></html>")}}, "page.html" + notAttachable},
 		{"svg", "look", []Upload{{Name: "logo.svg", Data: []byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`)}}, "logo.svg" + notAttachable},
@@ -164,6 +170,11 @@ func TestFilesAreStoredByTheirTypeWithTheirNamesAndSizes(t *testing.T) {
 		{"text at 5 MB", Upload{Name: "server.log", Data: text}, ".log", "text/plain; charset=utf-8", "server.log"},
 		{"UTF-8 CSV with a byte order mark", Upload{Name: "orders.CSV", Data: bomCSV}, ".csv", "text/plain; charset=utf-8", "orders.CSV"},
 		{"a PDF named as text is a PDF", Upload{Name: "notes.txt", Data: []byte("%PDF-1.4\n%%EOF\n")}, ".pdf", "application/pdf", "notes.txt"},
+		{"docx at 25 MB", Upload{Name: "Q4 plan.docx", Data: testOfficeFile(t, "word/document.xml", MaxOfficeBytes)}, ".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "Q4 plan.docx"},
+		{"xlsx", Upload{Name: "budget.xlsx", Data: testOfficeFile(t, "xl/workbook.xml", 2000)}, ".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "budget.xlsx"},
+		{"pptx", Upload{Name: "deck.pptx", Data: testOfficeFile(t, "ppt/presentation.xml", 2000)}, ".pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "deck.pptx"},
+		{"an Office file named as text is an Office file", Upload{Name: "notes.txt", Data: testOfficeFile(t, "word/document.xml", 2000)}, ".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "notes.txt"},
+		{"an Office file that states 400 MB unpacked", Upload{Name: "video.pptx", Data: testZip(t, zipEntry{"[Content_Types].xml", 1}, zipEntry{"ppt/presentation.xml", 1}, zipEntry{"ppt/media/media1.mp4", 400 << 20})}, ".pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "video.pptx"},
 		{"script as text", Upload{Name: "app.js", Data: []byte("<script>alert(1)</script>")}, ".js", "text/plain; charset=utf-8", "app.js"},
 		{"a name that tries to leave the folder", Upload{Name: "../../etc/passwd.txt", Data: []byte("root:x:0:0")}, ".txt", "text/plain; charset=utf-8", "passwd.txt"},
 	}
@@ -384,19 +395,23 @@ func TestBotFilesAreCopiedIntoTheMediaStore(t *testing.T) {
 		}
 	}
 
+	sheet := testOfficeFile(t, "xl/workbook.xml", 2000)
+	if err := os.WriteFile(filepath.Join(svc.Workspace(ana.ID), "budget.xlsx"), sheet, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	room, err := svc.CreateRoom(ctx, "Plan", "", []string{ana.ID, bots["Bo"].ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.PostToRoom(ctx, room.ID, ana.ID, "t2", "the chart", []string{"chart.png", "report.md"}, 0, false); err != nil {
+	if _, err := svc.PostToRoom(ctx, room.ID, ana.ID, "t2", "the chart", []string{"chart.png", "report.md", "budget.xlsx"}, 0, false); err != nil {
 		t.Fatalf("room post with files: %v", err)
 	}
 	entries, err := svc.Entries(ctx, room.ID, 0, 0)
 	if err != nil || len(entries) == 0 {
 		t.Fatalf("room entries = %v, %v; want the post", entries, err)
 	}
-	if err := json.Unmarshal(entries[len(entries)-1].Body, &body); err != nil || len(body.Media) != 2 || strings.Join(body.Names, ",") != "chart.png,report.md" {
-		t.Fatalf("room post = %s, %v; want two files named chart.png and report.md", entries[len(entries)-1].Body, err)
+	if err := json.Unmarshal(entries[len(entries)-1].Body, &body); err != nil || len(body.Media) != 3 || !strings.HasSuffix(body.Media[2], ".xlsx") || strings.Join(body.Names, ",") != "chart.png,report.md,budget.xlsx" {
+		t.Fatalf("room post = %s, %v; want three files named chart.png, report.md and budget.xlsx, the last stored as .xlsx", entries[len(entries)-1].Body, err)
 	}
 }
 

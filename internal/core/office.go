@@ -19,11 +19,6 @@ var officeMainParts = []struct{ name, ext string }{
 	{"ppt/presentation.xml", ".pptx"},
 }
 
-// notAttachable is the error for a file that matches no accepted kind.
-func notAttachable(label string) error {
-	return invalid("%s is not a file type Handful can attach: attach an image (PNG, JPEG, GIF, WebP), a video (MP4, WebM, QuickTime), a PDF, a text or code file, or a docx, xlsx or pptx file", label)
-}
-
 // officeExt returns the extension to store an Office file under: ".docx",
 // ".xlsx" or ".pptx". It returns "" and no error when data is not a ZIP file.
 // It reads only the ZIP central directory, which states the entry names and

@@ -214,16 +214,16 @@ test("one entry is read from its chat's route, with its id encoded", async () =>
   assert.deepEqual(calls, [{ method: "GET", url: "/api/bots/b1/entries/e%2F1%3F", body: undefined }])
 })
 
-test("a message carries the draft's nonce, its files and the questions it answers", async () => {
+test("a message carries the draft's nonce, its files with their names and the questions it answers", async () => {
   const calls = stubFetch(202)
   await api.send("b1", "hi", "n1")
-  await api.send("b1", "look", "n2", ["aGk="], ["q1"])
+  await api.send("b1", "look", "n2", [{ data: "aGk=", name: "notes.md" }], ["q1"])
   assert.deepEqual(calls, [
-    { method: "POST", url: "/api/bots/b1/messages", body: { text: "hi", media: [], clientNonce: "n1" } },
+    { method: "POST", url: "/api/bots/b1/messages", body: { text: "hi", media: [], names: [], clientNonce: "n1" } },
     {
       method: "POST",
       url: "/api/bots/b1/messages",
-      body: { text: "look", media: ["aGk="], clientNonce: "n2", answers: ["q1"] },
+      body: { text: "look", media: ["aGk="], names: ["notes.md"], clientNonce: "n2", answers: ["q1"] },
     },
   ])
 })

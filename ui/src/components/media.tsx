@@ -1,7 +1,20 @@
 import { useRef, useState } from "react"
-import { ChevronLeft, ChevronRight, ExternalLink, Play, X } from "lucide-react"
+import {
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  ExternalLink,
+  FileCode,
+  FileSpreadsheet,
+  FileText,
+  Play,
+  Presentation,
+  X,
+  type LucideIcon,
+} from "lucide-react"
 import { Dialog } from "radix-ui"
 import { api } from "@/lib/api"
+import { extension, fileDetails, fileSummary, messageFiles, type MessageFile } from "@/lib/attachments"
 import { cn } from "@/lib/utils"
 import { viewerButton, ZoomImage, type ZoomHandle } from "./zoom-image"
 
@@ -18,9 +31,62 @@ function mediaKind(name: string): MediaKind {
 
 const kindLabel: Record<MediaKind, string> = { image: "Image", gif: "GIF", video: "Video" }
 
+// MessageFiles shows the files of a message: its images and videos as a gallery, then each other
+// file as a chip. end aligns them to the right, as a user's message is.
+export function MessageFiles({
+  body,
+  end = false,
+}: {
+  body: { media?: string[]; names?: string[]; sizes?: number[] }
+  end?: boolean
+}) {
+  const { gallery, chips } = messageFiles(body)
+  return (
+    <div className={cn("flex max-w-full min-w-0 flex-col gap-1", end && "items-end")}>
+      {gallery.length > 0 && <MediaGallery names={gallery} />}
+      {chips.map((file) => (
+        <FileChip key={file.stored} file={file} />
+      ))}
+    </div>
+  )
+}
+
+const kindIcons: Record<string, LucideIcon> = {
+  pdf: FileText,
+  docx: FileText,
+  xlsx: FileSpreadsheet,
+  pptx: Presentation,
+}
+
+// FileIcon is the icon of a file's kind; a text or code file has the code icon.
+export function FileIcon({ name, className }: { name: string; className?: string }) {
+  const Icon = kindIcons[extension(name)] ?? FileCode
+  return <Icon aria-hidden className={className} />
+}
+
+// FileChip is a file the chat does not preview. The whole chip downloads it with its name.
+function FileChip({ file }: { file: MessageFile }) {
+  return (
+    <a
+      href={api.mediaUrl(file.stored)}
+      download={file.name}
+      title={file.name}
+      aria-label={`Download ${fileSummary(file.name, file.stored, file.size)}`}
+      className="bg-card hover:bg-muted focus-visible:ring-ring/50 flex w-72 max-w-full items-center gap-2.5 rounded-lg border px-3 py-2 outline-none focus-visible:ring-3"
+    >
+      <FileIcon name={file.stored} className="text-muted-foreground size-5 shrink-0" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium">{file.name}</span>
+        <span className="text-muted-foreground block text-xs">{fileDetails(file.stored, file.size)}</span>
+      </span>
+      <Download aria-hidden className="text-muted-foreground size-4 shrink-0" />
+    </a>
+  )
+}
+
 // MediaGallery shows the images, GIFs and videos of a message: one file at
 // its own shape, several as a grid of tiles. A click opens the viewer.
-export function MediaGallery({ names }: { names: string[] }) {
+function MediaGallery({ names }: { names: string[] }) {
   const [open, setOpen] = useState<number | null>(null)
   const single = names.length === 1
   return (

@@ -1068,11 +1068,11 @@ func (r *Runner) turnPrompt(ctx context.Context, bot core.Bot, t core.Turn) (pro
 		if c, ok := r.skillCommand(ctx, t.Prompt, []string{bot.ID, core.SharedSkills}, nil); ok {
 			prompt, command = "", c
 		}
-		media, err := r.svc.TurnMedia(ctx, bot.ID, t.ID)
+		files, err := r.svc.TurnAttachments(ctx, bot.ID, t.ID)
 		if err != nil {
 			return "", "", core.RoomUpdate{}, err
 		}
-		prompt += mediaNote(r.svc.MediaDir(), media)
+		prompt += attachmentLine(files)
 	}
 	return prompt, command, core.RoomUpdate{}, nil
 }

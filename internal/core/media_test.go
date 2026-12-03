@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/png"
 	"io"
@@ -40,6 +41,8 @@ func testPNG(t *testing.T) []byte {
 func userEntryBody(t *testing.T, svc *Service, botID string) (body struct {
 	Text  string
 	Media []string
+	Names []string
+	Sizes []int
 }, found bool,
 ) {
 	t.Helper()
@@ -64,7 +67,7 @@ func TestMessageWithOnlyAnImageStoresTheImage(t *testing.T) {
 	bot := newAgents(t, svc, "Ana")["Ana"]
 	pic := testPNG(t)
 
-	turnID, _, err := svc.SubmitUserMessage(ctx, bot.ID, "  ", "n1", pic)
+	turnID, _, err := svc.SubmitUserMessage(ctx, bot.ID, "  ", "n1", Upload{Name: "chart.png", Data: pic})
 	if err != nil {
 		t.Fatalf("submit image-only message: %v", err)
 	}
@@ -73,11 +76,12 @@ func TestMessageWithOnlyAnImageStoresTheImage(t *testing.T) {
 	if body.Text != "" || len(body.Media) != 1 || !strings.HasSuffix(body.Media[0], ".png") {
 		t.Fatalf("user entry = %+v; want no text and one .png image", body)
 	}
-	names, err := svc.TurnMedia(ctx, bot.ID, turnID)
-	if err != nil || len(names) != 1 || names[0] != body.Media[0] {
-		t.Fatalf("TurnMedia = %v, %v; want %v", names, err, body.Media)
+	files, err := svc.TurnAttachments(ctx, bot.ID, turnID)
+	want := Attachment{Path: filepath.Join(svc.MediaDir(), body.Media[0]), Name: "chart.png", Size: int64(len(pic)), Kind: FileImage}
+	if err != nil || len(files) != 1 || files[0] != want {
+		t.Fatalf("TurnAttachments = %+v, %v; want [%+v]", files, err, want)
 	}
-	f, typ, err := svc.OpenMedia(names[0])
+	f, typ, err := svc.OpenMedia(body.Media[0])
 	if err != nil || typ != "image/png" {
 		t.Fatalf("open stored image: type %q, %v; want image/png", typ, err)
 	}
@@ -88,22 +92,38 @@ func TestMessageWithOnlyAnImageStoresTheImage(t *testing.T) {
 	}
 }
 
-func TestMessageWithBadMediaIsRejectedAndStoresNothing(t *testing.T) {
-	pic := testPNG(t)
-	tooLarge := append(append([]byte{}, pic...), make([]byte, MaxImageBytes)...)
-	videoAtLimit := append(append([]byte{}, testMP4...), make([]byte, MaxVideoBytes-len(testMP4))...)
+func TestMessageWithBadFilesIsRejectedAndStoresNothing(t *testing.T) {
+	pic := Upload{Name: "a.png", Data: testPNG(t)}
+	tooLarge := append(append([]byte{}, pic.Data...), make([]byte, MaxImageBytes)...)
+	videoAtLimit := Upload{Data: append(append([]byte{}, testMP4...), make([]byte, MaxVideoBytes-len(testMP4))...)}
 	videoTooLarge := append(append([]byte{}, testMP4...), make([]byte, MaxVideoBytes)...)
+	pdfTooLarge := append([]byte("%PDF-1.7\n"), make([]byte, MaxPDFBytes-8)...)
+	textTooLarge := bytes.Repeat([]byte("a"), MaxTextBytes+1)
+	utf16 := []byte("\xff\xfeh\x00i\x00\n\x00")
+	const notAttachable = " is not a file type Handful can attach: attach an image (PNG, JPEG, GIF, WebP), a video (MP4, WebM, QuickTime), a PDF, a text or code file, or a docx, xlsx or pptx file"
 	cases := []struct {
 		name    string
 		text    string
-		images  [][]byte
+		files   []Upload
 		wantErr string
 	}{
-		{"five files", "look", [][]byte{pic, pic, pic, pic, pic}, "at most 4 files"},
-		{"image over 10 MB", "look", [][]byte{tooLarge}, "file 1 is larger than 10 MB"},
-		{"video over 50 MB", "look", [][]byte{videoTooLarge}, "file 1 is larger than 50 MB"},
-		{"files over 100 MB together", "look", [][]byte{videoAtLimit, videoAtLimit, pic}, "larger than 100 MB together"},
-		{"text file", "look", [][]byte{pic, []byte("hello, world")}, "file 2 is not a PNG, JPEG, GIF or WebP image, or an MP4, WebM or QuickTime video"},
+		{"five files", "look", []Upload{pic, pic, pic, pic, pic}, "a message can carry at most 4 files"},
+		{"image over 10 MB", "look", []Upload{{Data: tooLarge}}, "file 1 is larger than 10 MB"},
+		{"video over 50 MB", "look", []Upload{{Name: "clip.mp4", Data: videoTooLarge}}, "clip.mp4 is larger than 50 MB"},
+		{"PDF over 25 MB", "look", []Upload{{Name: "big.pdf", Data: pdfTooLarge}}, "big.pdf is larger than 25 MB"},
+		{"text over 5 MB", "look", []Upload{{Name: "big.log", Data: textTooLarge}}, "big.log is larger than 5 MB"},
+		{"files over 100 MB together", "look", []Upload{videoAtLimit, videoAtLimit, pic}, "the files of a message are larger than 100 MB together"},
+		{"text file with no names sent", "look", []Upload{{Data: testPNG(t)}, {Data: []byte("hello, world")}}, "file 2" + notAttachable},
+		{"exe", "look", []Upload{{Name: "setup.exe", Data: []byte("MZ\x90\x00\x03\x00\x00\x00")}}, "setup.exe" + notAttachable},
+		{"zip", "look", []Upload{{Name: "src.zip", Data: []byte("PK\x03\x04\x14\x00\x00\x00")}}, "src.zip" + notAttachable},
+		{"legacy Word", "look", []Upload{{Name: "memo.doc", Data: []byte("\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")}}, "memo.doc" + notAttachable},
+		{"html", "look", []Upload{{Name: "page.html", Data: []byte("<html><script>alert(1)</script></html>")}}, "page.html" + notAttachable},
+		{"svg", "look", []Upload{{Name: "logo.svg", Data: []byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`)}}, "logo.svg" + notAttachable},
+		{"xml", "look", []Upload{{Name: "feed.xml", Data: []byte(`<?xml version="1.0"?><feed/>`)}}, "feed.xml" + notAttachable},
+		{"no extension", "look", []Upload{{Name: "Makefile", Data: []byte("all:\n\techo hi\n")}}, "Makefile" + notAttachable},
+		{"text extension on a non-text type", "look", []Upload{{Name: "notes.pdf", Data: []byte("just text")}}, "notes.pdf" + notAttachable},
+		{"UTF-16 log", "look", []Upload{{Name: "app.log", Data: utf16}}, "app.log is not UTF-8 text; save it as UTF-8 and attach it again"},
+		{"text with a NUL byte", "look", []Upload{{Name: "dump.txt", Data: []byte("a\x00b")}}, "dump.txt is not UTF-8 text; save it as UTF-8 and attach it again"},
 		{"no text and no file", " ", nil, "message text is empty"},
 	}
 	for _, c := range cases {
@@ -111,10 +131,10 @@ func TestMessageWithBadMediaIsRejectedAndStoresNothing(t *testing.T) {
 			svc := newTestService(t)
 			bot := newAgents(t, svc, "Ana")["Ana"]
 
-			_, _, err := svc.SubmitUserMessage(context.Background(), bot.ID, c.text, "n1", c.images...)
+			_, _, err := svc.SubmitUserMessage(context.Background(), bot.ID, c.text, "n1", c.files...)
 
-			if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), c.wantErr) {
-				t.Fatalf("error = %v; want invalid input with %q", err, c.wantErr)
+			if !errors.Is(err, ErrInvalid) || !strings.HasSuffix(err.Error(), ": "+c.wantErr) {
+				t.Fatalf("error = %v; want invalid input ending in %q", err, c.wantErr)
 			}
 			if body, found := userEntryBody(t, svc, bot.ID); found {
 				t.Fatalf("user entry %+v was stored; want none", body)
@@ -124,6 +144,123 @@ func TestMessageWithBadMediaIsRejectedAndStoresNothing(t *testing.T) {
 				t.Fatalf("media dir has %d files, %v; want none", len(files), err)
 			}
 		})
+	}
+}
+
+// Each kind is accepted at its exact limit, and stored as a new UUID plus the
+// extension of its type, whatever name the user's device gave it.
+func TestFilesAreStoredByTheirTypeWithTheirNamesAndSizes(t *testing.T) {
+	pdf := append([]byte("%PDF-1.7\n"), make([]byte, MaxPDFBytes-9)...)
+	text := bytes.Repeat([]byte("a"), MaxTextBytes)
+	bomCSV := []byte("\xef\xbb\xbfid,total\n1,20\n")
+	cases := []struct {
+		name     string
+		upload   Upload
+		wantExt  string
+		wantType string
+		wantName string
+	}{
+		{"PDF at 25 MB", Upload{Name: "invoice.pdf", Data: pdf}, ".pdf", "application/pdf", "invoice.pdf"},
+		{"text at 5 MB", Upload{Name: "server.log", Data: text}, ".log", "text/plain; charset=utf-8", "server.log"},
+		{"UTF-8 CSV with a byte order mark", Upload{Name: "orders.CSV", Data: bomCSV}, ".csv", "text/plain; charset=utf-8", "orders.CSV"},
+		{"a PDF named as text is a PDF", Upload{Name: "notes.txt", Data: []byte("%PDF-1.4\n%%EOF\n")}, ".pdf", "application/pdf", "notes.txt"},
+		{"script as text", Upload{Name: "app.js", Data: []byte("<script>alert(1)</script>")}, ".js", "text/plain; charset=utf-8", "app.js"},
+		{"a name that tries to leave the folder", Upload{Name: "../../etc/passwd.txt", Data: []byte("root:x:0:0")}, ".txt", "text/plain; charset=utf-8", "passwd.txt"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			svc := newTestService(t)
+			bot := newAgents(t, svc, "Ana")["Ana"]
+
+			if _, _, err := svc.SubmitUserMessage(ctx, bot.ID, "here", "n1", c.upload); err != nil {
+				t.Fatalf("submit %s: %v", c.upload.Name, err)
+			}
+
+			body, _ := userEntryBody(t, svc, bot.ID)
+			if len(body.Media) != 1 || !strings.HasSuffix(body.Media[0], c.wantExt) || uuid.Validate(strings.TrimSuffix(body.Media[0], c.wantExt)) != nil {
+				t.Fatalf("media = %v; want one file named by a UUID plus %s", body.Media, c.wantExt)
+			}
+			if len(body.Names) != 1 || body.Names[0] != c.wantName || len(body.Sizes) != 1 || body.Sizes[0] != len(c.upload.Data) {
+				t.Fatalf("names = %q, sizes = %v; want [%q] and [%d]", body.Names, body.Sizes, c.wantName, len(c.upload.Data))
+			}
+			f, typ, err := svc.OpenMedia(body.Media[0])
+			if err != nil || typ != c.wantType {
+				t.Fatalf("open stored file: type %q, %v; want %q", typ, err, c.wantType)
+			}
+			stored, _ := io.ReadAll(f)
+			f.Close()
+			if !bytes.Equal(stored, c.upload.Data) {
+				t.Fatalf("stored %d bytes; want the %d bytes sent", len(stored), len(c.upload.Data))
+			}
+			if entries, _ := os.ReadDir(svc.MediaDir()); len(entries) != 1 {
+				t.Fatalf("media dir has %d files; want 1", len(entries))
+			}
+		})
+	}
+}
+
+func TestDisplayNameDropsFoldersAndControlCharactersAndCutsLongNames(t *testing.T) {
+	long := strings.Repeat("a", 130)
+	cases := []struct{ raw, want string }{
+		{"report.pdf", "report.pdf"},
+		{"../../etc/passwd.txt", "passwd.txt"},
+		{`C:\Users\me\notes.md`, "notes.md"},
+		{"a\x00b\nc\u0085.txt", "abc.txt"},
+		{long + ".pdf", strings.Repeat("a", 116) + ".pdf"},
+		{strings.Repeat("é", 120), strings.Repeat("é", 120)},
+		{"x." + long, ("x." + long)[:120]},
+		{"x." + strings.Repeat("a", 119), "x." + strings.Repeat("a", 118)},
+		{"dir/", ""},
+	}
+	for _, c := range cases {
+		if got := displayName(c.raw); got != c.want {
+			t.Errorf("displayName(%q) = %q; want %q", c.raw, got, c.want)
+		}
+	}
+}
+
+// A client that sends no names gets the labels "file 1", "file 2" in errors
+// and as the files' names.
+func TestFilesWithNoNamesAreNamedByTheirPlace(t *testing.T) {
+	ctx := context.Background()
+	svc := newTestService(t)
+	bot := newAgents(t, svc, "Ana")["Ana"]
+	pic := testPNG(t)
+
+	if _, _, err := svc.SubmitUserMessage(ctx, bot.ID, "look", "n1", Upload{Data: pic}, Upload{Name: "/", Data: testMP4}); err != nil {
+		t.Fatal(err)
+	}
+
+	body, _ := userEntryBody(t, svc, bot.ID)
+	if strings.Join(body.Names, ",") != "file 1,file 2" {
+		t.Fatalf("names = %q; want file 1 and file 2", body.Names)
+	}
+}
+
+// An entry stored before names were kept has only media; a file that is gone
+// has no size.
+func TestAttachmentsOfAnOlderEntryAreNamedByTheirPlace(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.png"), make([]byte, 10), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got := Attachments(dir, []string{"a.png", "b.mp4", "c.pdf", "d.csv"}, nil)
+
+	want := []Attachment{
+		{Path: filepath.Join(dir, "a.png"), Name: "file 1", Size: 10, Kind: FileImage},
+		{Path: filepath.Join(dir, "b.mp4"), Name: "file 2", Size: -1, Kind: FileVideo},
+		{Path: filepath.Join(dir, "c.pdf"), Name: "file 3", Size: -1, Kind: FilePDF},
+		{Path: filepath.Join(dir, "d.csv"), Name: "file 4", Size: -1, Kind: FileText},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("Attachments = %+v; want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("attachment %d = %+v; want %+v", i+1, got[i], want[i])
+		}
 	}
 }
 
@@ -175,7 +312,7 @@ func TestVideosAreStoredAndOpenedWithTheirType(t *testing.T) {
 	svc := newTestService(t)
 	bot := newAgents(t, svc, "Ana")["Ana"]
 
-	if _, _, err := svc.SubmitUserMessage(ctx, bot.ID, "clips", "n1", testMP4, testWebM, testMOV); err != nil {
+	if _, _, err := svc.SubmitUserMessage(ctx, bot.ID, "clips", "n1", Upload{Data: testMP4}, Upload{Data: testWebM}, Upload{Data: testMOV}); err != nil {
 		t.Fatalf("submit videos: %v", err)
 	}
 
@@ -208,15 +345,34 @@ func TestBotFilesAreCopiedIntoTheMediaStore(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	e, err := svc.AppendBotMessage(ctx, ana.ID, "t1", "", []string{"chart.png", clip}, false, false)
+	report := []byte("# Report\n")
+	if err := os.WriteFile(filepath.Join(svc.Workspace(ana.ID), "report.md"), report, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pdf := []byte("%PDF-1.7\n%%EOF\n")
+	if err := os.WriteFile(filepath.Join(svc.Workspace(ana.ID), "invoice.pdf"), pdf, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	e, err := svc.AppendBotMessage(ctx, ana.ID, "t1", "", []string{"chart.png", clip, "report.md", "./invoice.pdf"}, false, false)
 	if err != nil {
 		t.Fatalf("bot message with files: %v", err)
 	}
-	var body struct{ Media []string }
-	if err := json.Unmarshal(e.Body, &body); err != nil || len(body.Media) != 2 {
-		t.Fatalf("bot entry = %s, %v; want two media files", e.Body, err)
+	var body struct {
+		Media []string
+		Names []string
+		Sizes []int
 	}
-	for i, content := range [][]byte{pic, testMOV} {
+	if err := json.Unmarshal(e.Body, &body); err != nil || len(body.Media) != 4 {
+		t.Fatalf("bot entry = %s, %v; want four files", e.Body, err)
+	}
+	if got := strings.Join(body.Names, ","); got != "chart.png,demo.mov,report.md,invoice.pdf" {
+		t.Fatalf("names = %s; want the base names of the paths", got)
+	}
+	if got := fmt.Sprint(body.Sizes); got != fmt.Sprint([]int{len(pic), len(testMOV), len(report), len(pdf)}) {
+		t.Fatalf("sizes = %s; want each file's size", got)
+	}
+	for i, content := range [][]byte{pic, testMOV, report, pdf} {
 		f, _, err := svc.OpenMedia(body.Media[i])
 		if err != nil {
 			t.Fatalf("open file %d: %v", i+1, err)
@@ -232,12 +388,15 @@ func TestBotFilesAreCopiedIntoTheMediaStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.PostToRoom(ctx, room.ID, ana.ID, "t2", "the chart", []string{"chart.png"}, 0, false); err != nil {
-		t.Fatalf("room post with a file: %v", err)
+	if _, err := svc.PostToRoom(ctx, room.ID, ana.ID, "t2", "the chart", []string{"chart.png", "report.md"}, 0, false); err != nil {
+		t.Fatalf("room post with files: %v", err)
 	}
 	entries, err := svc.Entries(ctx, room.ID, 0, 0)
-	if err != nil || len(entries) == 0 || !strings.Contains(string(entries[len(entries)-1].Body), `"media":["`) {
-		t.Fatalf("room entries = %v, %v; want the post with its media", entries, err)
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("room entries = %v, %v; want the post", entries, err)
+	}
+	if err := json.Unmarshal(entries[len(entries)-1].Body, &body); err != nil || len(body.Media) != 2 || strings.Join(body.Names, ",") != "chart.png,report.md" {
+		t.Fatalf("room post = %s, %v; want two files named chart.png and report.md", entries[len(entries)-1].Body, err)
 	}
 }
 
@@ -249,12 +408,12 @@ func TestBadBotFilesAreRejectedAndStoreNothing(t *testing.T) {
 	}{
 		{"missing file", func(t *testing.T, _ string) string { return "nope.png" }, "nope.png does not exist"},
 		{"directory", func(t *testing.T, ws string) string { return ws }, "is not a regular file"},
-		{"text file", func(t *testing.T, ws string) string {
-			if err := os.WriteFile(filepath.Join(ws, "notes.txt"), []byte("hello"), 0o600); err != nil {
+		{"html file", func(t *testing.T, ws string) string {
+			if err := os.WriteFile(filepath.Join(ws, "page.html"), []byte("<html></html>"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			return "notes.txt"
-		}, "notes.txt is not a PNG, JPEG, GIF or WebP image, or an MP4, WebM or QuickTime video"},
+			return "page.html"
+		}, "page.html is not a file type Handful can attach: attach an image (PNG, JPEG, GIF, WebP), a video (MP4, WebM, QuickTime), a PDF, a text or code file, or a docx, xlsx or pptx file"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

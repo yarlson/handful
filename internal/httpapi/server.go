@@ -557,22 +557,30 @@ func (s *server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		Text        string   `json:"text"`
 		ClientNonce string   `json:"clientNonce"`
 		Media       []string `json:"media"`   // base64
+		Names       []string `json:"names"`   // the files' names, in the order of media; older clients send none
 		Answers     []string `json:"answers"` // the open questions (entry ids) it answers
 	}
 	if err := decodeLimited(r, &in, maxMessageBodyBytes); err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	media := make([][]byte, len(in.Media))
+	if len(in.Names) > 0 && len(in.Names) != len(in.Media) {
+		s.fail(w, r, fmt.Errorf("%w: names has %d entries for %d files; give one name for each file", core.ErrInvalid, len(in.Names), len(in.Media)))
+		return
+	}
+	files := make([]core.Upload, len(in.Media))
 	for i, data := range in.Media {
-		img, err := base64.StdEncoding.DecodeString(data)
+		content, err := base64.StdEncoding.DecodeString(data)
 		if err != nil {
 			s.fail(w, r, fmt.Errorf("%w: file %d is not valid base64: %w", core.ErrInvalid, i+1, err))
 			return
 		}
-		media[i] = img
+		files[i].Data = content
+		if len(in.Names) > 0 {
+			files[i].Name = in.Names[i]
+		}
 	}
-	turnID, dup, err := s.svc.SubmitAnswer(r.Context(), r.PathValue("id"), in.Text, in.ClientNonce, in.Answers, media...)
+	turnID, dup, err := s.svc.SubmitAnswer(r.Context(), r.PathValue("id"), in.Text, in.ClientNonce, in.Answers, files...)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -599,6 +607,11 @@ func (s *server) media(w http.ResponseWriter, r *http.Request) {
 	// The extension tables of mime cover images but not every video type.
 	w.Header().Set("Content-Type", typ)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if !strings.HasPrefix(typ, "image/") && !strings.HasPrefix(typ, "video/") {
+		// The browser saves the file, even one opened by its URL, and never shows or runs it in the app's origin.
+		w.Header().Set("Content-Disposition", "attachment")
+		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	}
 	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
 	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 }

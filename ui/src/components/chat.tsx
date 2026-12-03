@@ -63,6 +63,7 @@ import { imageHost, isExternalLink, isLocalImage } from "@/lib/links"
 import { taskCommand } from "@/lib/task-command"
 import { openRun } from "@/lib/runs"
 import { answers, draftNonce, sendPlan } from "@/lib/send"
+import { ACCEPT, attachable, fileDetails, fileSummary, isMediaFile, skippedText } from "@/lib/attachments"
 import {
   endBrowse,
   historyMove,
@@ -80,7 +81,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button, touchArea } from "@/components/ui/button"
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Textarea } from "@/components/ui/textarea"
-import { MediaGallery } from "@/components/media"
+import { FileIcon, MessageFiles } from "@/components/media"
 import { CodeBlock, CopyIcon, onMuted, TableBlock } from "@/components/code-block"
 import { DiffCounts, DiffView } from "@/components/diff"
 import { codeLanguage, codeText } from "@/lib/code-block"
@@ -791,14 +792,15 @@ function RetryButton({ chatId, failureId, message }: { chatId: string; failureId
     setBusy(true)
     setError(null)
     try {
-      const media = await Promise.all(
-        (message.body.media ?? []).map(async (name) => {
-          const res = await fetch(api.mediaUrl(name))
-          if (!res.ok) throw new Error(`Could not load the attachment ${name}: HTTP ${res.status}.`)
-          return readBase64(await res.blob(), name)
+      const files = await Promise.all(
+        (message.body.media ?? []).map(async (stored, i) => {
+          const name = message.body.names?.[i] ?? ""
+          const res = await fetch(api.mediaUrl(stored))
+          if (!res.ok) throw new Error(`Could not load the attachment ${name || stored}: HTTP ${res.status}.`)
+          return { data: await readBase64(await res.blob(), stored), name }
         }),
       )
-      await api.send(chatId, message.body.text, `retry-${failureId}`, media)
+      await api.send(chatId, message.body.text, `retry-${failureId}`, files)
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -1029,7 +1031,7 @@ export function EntryView({
           )}
           {entry.body.media && entry.body.media.length > 0 && (
             <div className="mb-1 flex max-w-[75%] justify-end">
-              <MediaGallery names={entry.body.media} />
+              <MessageFiles body={entry.body} end />
             </div>
           )}
           {entry.body.text && (
@@ -1100,7 +1102,7 @@ export function EntryView({
             {entry.body.text && <MarkdownText text={entry.body.text} />}
             {entry.body.media && entry.body.media.length > 0 && (
               <div className={cn(entry.body.text && "mt-2")}>
-                <MediaGallery names={entry.body.media} />
+                <MessageFiles body={entry.body} />
               </div>
             )}
             {(entry.body.text || (entry.body.media && entry.body.media.length > 0)) && (
@@ -1398,7 +1400,9 @@ function Composer({
           bot.id,
           plan.text,
           nonces.of(key),
-          await Promise.all(media.map((m) => readBase64(m.file, m.file.name))),
+          await Promise.all(
+            media.map(async (m) => ({ data: await readBase64(m.file, m.file.name), name: m.file.name })),
+          ),
           answered,
         )
         nonces.sent()
@@ -1554,7 +1558,21 @@ function Composer({
             <div className="flex flex-wrap gap-2 px-1 pt-1 pb-2">
               {media.map((m) => (
                 <div key={m.key} className="relative">
-                  {m.file.type.startsWith("video/") ? (
+                  {!isMediaFile(m.file) ? (
+                    <figure
+                      aria-label={`${fileSummary(m.file.name, m.file.name, m.file.size)}, to send`}
+                      title={m.file.name}
+                      className="bg-card flex h-16 w-56 max-w-full items-center gap-2.5 rounded-lg border px-3"
+                    >
+                      <FileIcon name={m.file.name} className="text-muted-foreground size-5 shrink-0" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium">{m.file.name}</span>
+                        <span className="text-muted-foreground block text-xs">
+                          {fileDetails(m.file.name, m.file.size)}
+                        </span>
+                      </span>
+                    </figure>
+                  ) : m.file.type.startsWith("video/") ? (
                     <>
                       <video
                         src={m.url}
@@ -1588,7 +1606,7 @@ function Composer({
             <input
               ref={filePicker}
               type="file"
-              accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm,video/quicktime"
+              accept={ACCEPT}
               multiple
               hidden
               onChange={(e) => {
@@ -1601,8 +1619,8 @@ function Composer({
               size="icon-lg"
               variant="ghost"
               className="max-md:size-11"
-              aria-label="Attach images or videos"
-              title="Attach images or videos"
+              aria-label="Attach files"
+              title="Attach files"
               onClick={() => filePicker.current?.click()}
             >
               <Paperclip />
@@ -2038,10 +2056,9 @@ export function Chat({
   const updateMedia = (botId: string, update: (media: PendingMedia[]) => PendingMedia[]) =>
     setPending((m) => new Map(m).set(botId, update(m.get(botId) ?? [])))
   const attach = (files: File[]) => {
-    const media = files.filter((f) => f.type.startsWith("image/") || f.type.startsWith("video/"))
-    setAttachError(
-      media.length < files.length ? "Only images and videos can be attached; other files were skipped." : null,
-    )
+    const media = files.filter(attachable)
+    const skipped = files.filter((f) => !attachable(f)).map((f) => f.name)
+    setAttachError(skipped.length > 0 ? skippedText(skipped) : null)
     if (media.length === 0) return
     updateMedia(bot.id, (list) => [
       ...list,
@@ -2073,7 +2090,7 @@ export function Chat({
     >
       {dropping && (
         <div className="border-primary/50 bg-background/80 text-muted-foreground pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-lg border-2 border-dashed text-sm">
-          Drop images or videos to attach
+          Drop files to attach
         </div>
       )}
       {search > 0 && (

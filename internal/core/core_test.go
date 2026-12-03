@@ -1379,10 +1379,10 @@ func TestADuplicateSendLeavesNoFiles(t *testing.T) {
 	svc := newTestService(t)
 	bot := newTestBot(t, svc)
 	png := []byte("\x89PNG\r\n\x1a\n" + strings.Repeat("x", 32))
-	if _, _, err := svc.SubmitUserMessage(ctx, bot.ID, "look", "n1", png); err != nil {
+	if _, _, err := svc.SubmitUserMessage(ctx, bot.ID, "look", "n1", Upload{Data: png}); err != nil {
 		t.Fatal(err)
 	}
-	if _, dup, err := svc.SubmitUserMessage(ctx, bot.ID, "look", "n1", png); err != nil || !dup {
+	if _, dup, err := svc.SubmitUserMessage(ctx, bot.ID, "look", "n1", Upload{Data: png}); err != nil || !dup {
 		t.Fatalf("again = %v, %v; want a duplicate", dup, err)
 	}
 	files, err := os.ReadDir(svc.MediaDir())

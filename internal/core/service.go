@@ -760,19 +760,17 @@ func (s *Service) AppendBotMessageWith(ctx context.Context, botID, turnID, text 
 	if err != nil {
 		return Entry{}, err
 	}
-	media, err := s.saveBotFiles(s.Workspace(botID), files)
+	saved, err := s.saveBotFiles(s.Workspace(botID), files)
 	if err != nil {
 		return Entry{}, err
 	}
 	body := map[string]any{"text": withoutSelfIntro(text, bot.Name), "fallback": fallback, "needsReply": needsReply}
-	if len(media) > 0 {
-		body["media"] = media
-	}
+	saved.addTo(body)
 	meta.addTo(body)
 	addQuestion(body, needsReply, question)
 	e, err := s.AppendEntry(ctx, botID, KindBot, turnID, body)
 	if err != nil {
-		return Entry{}, errors.Join(err, s.removeMedia(media))
+		return Entry{}, errors.Join(err, s.removeMedia(saved.Media))
 	}
 	return e, nil
 }
@@ -802,17 +800,17 @@ func checkUserMessage(text, clientNonce string, files int) error {
 
 // SubmitUserMessage records a user message and queues a turn for it.
 // A repeated clientNonce returns the original turn and duplicate=true.
-func (s *Service) SubmitUserMessage(ctx context.Context, botID, text, clientNonce string, media ...[]byte) (turnID string, duplicate bool, err error) {
-	return s.SubmitAnswer(ctx, botID, text, clientNonce, nil, media...)
+func (s *Service) SubmitUserMessage(ctx context.Context, botID, text, clientNonce string, files ...Upload) (turnID string, duplicate bool, err error) {
+	return s.SubmitAnswer(ctx, botID, text, clientNonce, nil, files...)
 }
 
 // SubmitAnswer records a user message that answers the open questions
 // answers (entry ids), and queues a turn for it, as SubmitUserMessage does.
 // In a direct chat with one open question, a message with no answers
 // answers it. In a room, each answered question wakes the member who asked.
-func (s *Service) SubmitAnswer(ctx context.Context, botID, text, clientNonce string, answers []string, media ...[]byte) (turnID string, duplicate bool, err error) {
+func (s *Service) SubmitAnswer(ctx context.Context, botID, text, clientNonce string, answers []string, files ...Upload) (turnID string, duplicate bool, err error) {
 	text = strings.TrimSpace(text)
-	if err := checkUserMessage(text, clientNonce, len(media)); err != nil {
+	if err := checkUserMessage(text, clientNonce, len(files)); err != nil {
 		return "", false, err
 	}
 	bot, err := s.GetBot(ctx, botID)
@@ -825,15 +823,15 @@ func (s *Service) SubmitAnswer(ctx context.Context, botID, text, clientNonce str
 			return "", false, err
 		}
 	}
-	names, err := s.saveMedia(uploadedMedia(media))
+	saved, err := s.saveMedia(uploadedMedia(files))
 	if err != nil {
 		return "", false, err
 	}
-	msg, err := s.insertUserMessage(ctx, bot, text, sql.NullString{String: clientNonce, Valid: true}, names, answers, wake)
+	msg, err := s.insertUserMessage(ctx, bot, text, sql.NullString{String: clientNonce, Valid: true}, saved, answers, wake)
 	if err != nil || msg.duplicate {
 		// Until the entry that refers to the files is committed, a failure must remove them;
 		// a duplicate's files are the first message's.
-		return msg.turnID, msg.duplicate, errors.Join(err, s.removeMedia(names))
+		return msg.turnID, msg.duplicate, errors.Join(err, s.removeMedia(saved.Media))
 	}
 	s.hub.Publish(Event{Type: "entry", BotID: botID, Entry: &msg.entry})
 	s.publishQuestions(msg.closed)
@@ -856,7 +854,7 @@ type userMessage struct {
 // turns of the members it wakes. In a room the turn row only anchors the
 // nonce; members get their own turns. A nonce the bot already has stores
 // nothing and returns the first message's turn as a duplicate.
-func (s *Service) insertUserMessage(ctx context.Context, bot Bot, text string, nonce sql.NullString, media, answers []string, wake roomWake) (userMessage, error) {
+func (s *Service) insertUserMessage(ctx context.Context, bot Bot, text string, nonce sql.NullString, files savedFiles, answers []string, wake roomWake) (userMessage, error) {
 	var msg userMessage
 	err := s.inTx(ctx, func(q *db.Queries) error {
 		a, err := answersOf(ctx, q, bot, answers)
@@ -876,7 +874,7 @@ func (s *Service) insertUserMessage(ctx context.Context, bot Bot, text string, n
 		if err != nil {
 			return fmt.Errorf("insert turn for bot %s: %w", bot.ID, err)
 		}
-		body, err := json.Marshal(userBody{Text: text, Media: media, Answers: a.ids})
+		body, err := json.Marshal(userBody{Text: text, savedFiles: files, Answers: a.ids})
 		if err != nil {
 			return fmt.Errorf("encode user entry: %w", err)
 		}

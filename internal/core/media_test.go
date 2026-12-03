@@ -173,6 +173,7 @@ func TestFilesAreStoredByTheirTypeWithTheirNamesAndSizes(t *testing.T) {
 		{"docx at 25 MB", Upload{Name: "Q4 plan.docx", Data: testOfficeFile(t, "word/document.xml", MaxOfficeBytes)}, ".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "Q4 plan.docx"},
 		{"xlsx", Upload{Name: "budget.xlsx", Data: testOfficeFile(t, "xl/workbook.xml", 2000)}, ".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "budget.xlsx"},
 		{"pptx", Upload{Name: "deck.pptx", Data: testOfficeFile(t, "ppt/presentation.xml", 2000)}, ".pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "deck.pptx"},
+		{"a PDF named as an Office file is a PDF", Upload{Name: "x.docx", Data: []byte("%PDF-1.4\n%%EOF\n")}, ".pdf", "application/pdf", "x.docx"},
 		{"an Office file named as text is an Office file", Upload{Name: "notes.txt", Data: testOfficeFile(t, "word/document.xml", 2000)}, ".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "notes.txt"},
 		{"an Office file that states 400 MB unpacked", Upload{Name: "video.pptx", Data: testZip(t, zipEntry{"[Content_Types].xml", 1}, zipEntry{"ppt/presentation.xml", 1}, zipEntry{"ppt/media/media1.mp4", 400 << 20})}, ".pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "video.pptx"},
 		{"script as text", Upload{Name: "app.js", Data: []byte("<script>alert(1)</script>")}, ".js", "text/plain; charset=utf-8", "app.js"},

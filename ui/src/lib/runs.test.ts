@@ -80,6 +80,11 @@ test("an entry that is not the run's chat line leaves the run as it is", () => {
   assert.equal(runWithLine(run, entry("run-1", 4)), run)
 })
 
+test("an entry of another kind with the run's id and a line's fields leaves the run as it is", () => {
+  const body = { tool: "Bash", status: "cancelled", summary: "ls", subagent: false, type: "event-run", ended: true }
+  assert.equal(runWithLine(run, { ...entry("run-1", 4, ""), body }), run)
+})
+
 test("a line without a status or an end keeps the run's", () => {
   const line: Entry = { ...entry("run-1", 4, ""), kind: "event", body: { type: "event-run" } }
   assert.deepEqual(runWithLine(run, line), run)

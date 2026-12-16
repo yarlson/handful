@@ -43,8 +43,8 @@ func TestABotWithNoStoredEngineRunsClaudeWithTheSameFlags(t *testing.T) {
 	}
 }
 
-// Until Handful runs Codex and Antigravity, a turn of a bot on either fails at
-// once with a line that names the engine, and starts no process.
+// Until Handful runs Codex, a turn of a bot on it fails at once with a line
+// that names the engine, and starts no process.
 func TestATurnOfABotOnAnEngineNotBuiltYetFailsAtOnce(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "reply")
@@ -52,9 +52,8 @@ func TestATurnOfABotOnAnEngineNotBuiltYetFailsAtOnce(t *testing.T) {
 	h.start(t)
 	for _, c := range []struct{ engine, want string }{
 		{core.EngineCodex, "Coder runs on Codex, which Handful can't run yet; switch its engine to Claude Code in its Settings tab"},
-		{core.EngineAntigravity, "Glider runs on Antigravity, which Handful can't run yet; switch its engine to Claude Code in its Settings tab"},
 	} {
-		name := map[string]string{core.EngineCodex: "Coder", core.EngineAntigravity: "Glider"}[c.engine]
+		name := map[string]string{core.EngineCodex: "Coder"}[c.engine]
 		bot, err := h.svc.CreateBotWithSettings(ctx, name, "", "", "", c.engine)
 		if err != nil {
 			t.Fatal(err)

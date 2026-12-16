@@ -1,0 +1,107 @@
+package agent
+
+import (
+	"encoding/json"
+	"strconv"
+	"strings"
+
+	"handful/internal/core"
+)
+
+// acpEngine is an engine that Handful runs over ACP (acp.go): how its program starts, what its
+// session setup needs, and the texts that name it.
+type acpEngine struct {
+	name    string // as the chat names it
+	program func(Config) string
+	// args are the program's arguments; skillsRoot is the folder whose .agents/skills holds the
+	// bot's skills.
+	args       func(skillsRoot string) []string
+	minVersion string
+	// appendsPrompt reports whether initialize's agentCapabilities let a session setup append
+	// to the engine's system prompt; setupMeta is the setup's _meta that appends text.
+	appendsPrompt func(capabilities json.RawMessage) bool
+	setupMeta     func(text string) any
+	// mode is the only session mode a turn runs in: the engine asks before it acts.
+	mode string
+	// modelOption and effortOption are the ids of the session config options of the model and
+	// the effort.
+	modelOption, effortOption string
+	// notFound, signedOut and modeNotPinned are the turn's failure texts: %s is the program,
+	// the engine's own text and the reported mode.
+	notFound, signedOut, modeNotPinned string
+	prompt                             enginePrompt
+}
+
+// acpEngines are the engines that run over ACP, by engine id.
+var acpEngines = map[string]acpEngine{core.EngineAntigravity: antigravity}
+
+var antigravity = acpEngine{
+	name:    "Antigravity",
+	program: func(c Config) string { return c.AgyPath },
+	// agy finds skills in .agents/skills under the working folder and each added folder.
+	args:       func(skillsRoot string) []string { return []string{"acp", "--add-dir", skillsRoot} },
+	minVersion: "1.5.1",
+	appendsPrompt: func(capabilities json.RawMessage) bool {
+		var c struct {
+			Meta struct {
+				Antigravity struct {
+					SystemPrompt struct {
+						Append bool `json:"append"`
+					} `json:"systemPrompt"`
+				} `json:"antigravity"`
+			} `json:"_meta"`
+		}
+		return json.Unmarshal(capabilities, &c) == nil && c.Meta.Antigravity.SystemPrompt.Append
+	},
+	setupMeta: func(text string) any {
+		return map[string]any{"antigravity": map[string]any{"systemPrompt": map[string]string{"append": text}}}
+	},
+	mode:          "default",
+	modelOption:   "model",
+	effortOption:  "thought_level",
+	notFound:      "Antigravity is not installed: Handful could not find the program '%s'. Install the Antigravity CLI, sign in to it in a terminal, then try again, or switch this bot's engine in its Settings.",
+	signedOut:     "This bot is not signed in to Antigravity. Run agy in a terminal and sign in, then try again. With a Gemini API key, set modelProvider to gemini in ~/.gemini/antigravity-cli/settings.json and set GEMINI_API_KEY in the environment that starts Handful. Antigravity said: %s",
+	modeNotPinned: "Handful stopped this turn: Antigravity did not start in a mode that asks you before it changes files or uses the network. Antigravity reported mode '%s'.",
+	prompt: enginePrompt{
+		instructionFiles: "Antigravity loads AGENTS.md and GEMINI.md from your working directory and its parent folders; when you work in a repository elsewhere, read its CLAUDE.md and AGENTS.md first.",
+		standing:         "Your standing instructions (your profile description) are the file %s, which Handful gives you in every turn. When it is empty or missing, learn what the user wants and save them with update_profile.",
+	},
+}
+
+// versionAtLeast reports whether the dotted version v is min or later. A version that is not
+// dotted numbers counts as older.
+func versionAtLeast(v, min string) bool {
+	have, want := versionParts(v), versionParts(min)
+	if have == nil {
+		return false
+	}
+	for i, w := range want {
+		h := 0
+		if i < len(have) {
+			h = have[i]
+		}
+		if h != w {
+			return h > w
+		}
+	}
+	return true
+}
+
+// versionParts returns the numbers of a version such as "1.5.23" or "1.5.23-beta", or nil when
+// v does not start with one.
+func versionParts(v string) []int {
+	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+	if end := strings.IndexFunc(v, func(r rune) bool { return r != '.' && (r < '0' || r > '9') }); end >= 0 {
+		v = v[:end]
+	}
+	fields := strings.Split(v, ".")
+	parts := make([]int, len(fields))
+	for i, f := range fields {
+		n, err := strconv.Atoi(f)
+		if err != nil {
+			return nil
+		}
+		parts[i] = n
+	}
+	return parts
+}

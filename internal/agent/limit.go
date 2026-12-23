@@ -67,8 +67,8 @@ func (r *Runner) PausedUntil() time.Time {
 
 // pauseForUsageLimit stops new turns of the Claude Code bots until the usage
 // limit in out resets, at most maxLimitPause from now. The limit belongs to the
-// Claude account, so it holds none of the bots on another engine. Only a new pause, not a longer one, adds an
-// event to the chat of transcript.
+// Claude account, so it holds none of the bots on another engine. Only a new
+// pause, not a longer one, adds an event to the chat of transcript.
 func (r *Runner) pauseForUsageLimit(transcript, turnID string, out outcome) {
 	now := time.Now()
 	until := usageLimitReset(out.limitResetsAt, out.resultText, now)

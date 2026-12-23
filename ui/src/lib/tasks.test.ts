@@ -1,4 +1,5 @@
 import { assert, test } from "vitest"
+import type { Engine } from "./api"
 import {
   awaitsAnswer,
   budgetError,
@@ -38,6 +39,14 @@ const task = (over: Partial<TaskLike> = {}): TaskLike => ({
   queuePos: 0,
   ...over,
 })
+// ledBy is a team whose lead runs on engine, beside a member on another one.
+const ledBy = (engine?: Engine) => ({
+  members: [
+    { id: "b", name: "Bo", engine: engine === "codex" ? ("claude" as const) : ("codex" as const) },
+    { id: "a", name: "Dee", engine },
+  ],
+  team: { leadId: "a" },
+})
 const at = (ms: number) => `t${ms}`
 const names = { team: (id: string) => `Team ${id}`, member: (id: string) => `Member ${id}`, at }
 
@@ -60,12 +69,26 @@ test("the user answers the questions about the tasks the user sent", () => {
 
 test("the clock stands for a usage limit, a drain or a stopped team, in that order", () => {
   const stopped = { state: "paused" }
-  assert.equal(clockStop(true, true, stopped), "usage limit")
-  assert.equal(clockStop(false, true, stopped), "server restart")
-  assert.equal(clockStop(false, false, stopped), "team stopped")
-  assert.isNull(clockStop(false, false, { state: "active" }))
-  assert.isNull(clockStop(false, false, null))
-  assert.isNull(clockStop(false, false, undefined))
+  const claudeLed = ledBy("claude")
+  assert.equal(clockStop(claudeLed, true, true, stopped), "usage limit")
+  assert.equal(clockStop(claudeLed, false, true, stopped), "server restart")
+  assert.equal(clockStop(claudeLed, false, false, stopped), "team stopped")
+  assert.isNull(clockStop(claudeLed, false, false, { state: "active" }))
+  assert.isNull(clockStop(claudeLed, false, false, null))
+  assert.isNull(clockStop(claudeLed, false, false, undefined))
+})
+
+test("a Claude usage limit stops the clock only of a team whose lead runs on Claude Code", () => {
+  assert.equal(clockStop(ledBy("claude"), true, false, null), "usage limit")
+  assert.equal(clockStop(ledBy(undefined), true, false, null), "usage limit")
+  assert.isNull(clockStop(ledBy("codex"), true, false, null))
+  assert.isNull(clockStop(ledBy("antigravity"), true, false, null))
+  assert.equal(clockStop(ledBy("codex"), true, true, null), "server restart")
+  assert.equal(clockStop(ledBy("codex"), true, false, { state: "paused" }), "team stopped")
+  // A lead that is not known counts as one on Claude Code, as a bot without an engine does.
+  assert.equal(clockStop({ ...ledBy("codex"), team: { leadId: "gone" } }, true, false, null), "usage limit")
+  assert.equal(clockStop({ members: ledBy("codex").members }, true, false, null), "usage limit")
+  assert.equal(clockStop({ team: { leadId: "a" } }, true, false, null), "usage limit")
 })
 
 test("only the user decides on a missed, asked-out or passed-out task", () => {

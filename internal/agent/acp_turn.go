@@ -533,7 +533,8 @@ func (a *acpTurn) commands(update json.RawMessage) {
 
 // sessionCost records the cost that a usage_update reports: that of the whole session so far. For
 // a resumed session, the first report is taken as the cost before the turn, so a turn never
-// counts what earlier turns cost.
+// counts what earlier turns cost. An engine must send that report after session/resume and before
+// the prompt: one that reports the cost only at the end records 0 for every resumed turn.
 func (a *acpTurn) sessionCost(update json.RawMessage) {
 	var u struct {
 		Cost *struct {

@@ -97,10 +97,8 @@ func versionAtLeast(v, min string) bool {
 // v does not start with one.
 func versionParts(v string) []int {
 	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
-	if end := strings.IndexFunc(v, func(r rune) bool { return r != '.' && (r < '0' || r > '9') }); end >= 0 {
-		v = v[:end]
-	}
-	fields := strings.Split(v, ".")
+	rest := strings.TrimLeft(v, ".0123456789")
+	fields := strings.Split(strings.TrimSuffix(v, rest), ".")
 	parts := make([]int, len(fields))
 	for i, f := range fields {
 		n, err := strconv.Atoi(f)

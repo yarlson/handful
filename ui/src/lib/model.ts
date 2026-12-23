@@ -58,6 +58,11 @@ export function effortName(level: string): string {
   return level.charAt(0).toUpperCase() + level.slice(1)
 }
 
+// ownDefault names what a bot runs with when nothing sets a value.
+function ownDefault(engine: Engine | undefined): string {
+  return `${engineName(engine)} default`
+}
+
 // sourceName names where a value comes from, for the "Default — …" options.
 export function sourceName(source: ModelSource | GlobalSource, engine?: Engine): string {
   if (source === "team") return "team"
@@ -66,7 +71,7 @@ export function sourceName(source: ModelSource | GlobalSource, engine?: Engine):
   if (source === "config") return "config"
   if (source === "env") return "environment"
   if (source === "bot") return "this bot"
-  return `${engineName(engine)} default`
+  return ownDefault(engine)
 }
 
 // Inherited is what a value would be without the bot's (or team's) own setting.
@@ -74,7 +79,7 @@ export type Inherited = { value: string; source: ModelSource | GlobalSource }
 
 // defaultModelOption is the label of the select's first option, which inherits.
 export function defaultModelOption(inherited: Inherited, aliases: string[], engine?: Engine): string {
-  if (!inherited.value) return sourceName("claude-code", engine)
+  if (!inherited.value) return ownDefault(engine)
   return `Default — ${modelName(inherited.value, aliases)} (from ${sourceName(inherited.source)})`
 }
 
@@ -87,7 +92,7 @@ export function defaultEffortOption(inherited: Inherited, engine?: Engine): stri
 
 // ownEffort names the effort of a bot that nothing sets one for.
 function ownEffort(engine: Engine | undefined): string {
-  return onClaudeCode(engine) ? "Default (model's own)" : sourceName("claude-code", engine)
+  return onClaudeCode(engine) ? "Default (model's own)" : ownDefault(engine)
 }
 
 // inheritedFromGlobal is what a bot inherits outside a team: the global values.
@@ -133,7 +138,7 @@ export function sourceLine(e: Effective, engine?: Engine): string {
 // chipLabel is the full description of a bot's values, for the chip's aria-label and
 // tooltip. It names the full model ID when a run reported one, and a mismatch first.
 export function chipLabel(e: Effective, aliases: string[], engine?: Engine): string {
-  const name = e.model ? modelName(e.model, aliases) : sourceName("claude-code", engine)
+  const name = e.model ? modelName(e.model, aliases) : ownDefault(engine)
   const id = e.modelId && e.modelId !== e.model ? ` (${e.modelId})` : ""
   const model = `Model ${name}${id}, ${originPhrase(e.modelSource, engine)}.`
   const effort = e.effort
@@ -166,7 +171,7 @@ export function postTooltip(
     const id = body.modelId && body.modelId !== body.model && body.model ? ` (${body.modelId})` : ""
     parts.push(`Written with ${name}${id}`)
   } else {
-    parts.push(`Written with the ${sourceName("claude-code", engine)} model`)
+    parts.push(`Written with the ${ownDefault(engine)} model`)
   }
   if (body.effort) parts.push(`effort ${body.effort}`)
   return parts.join(" · ")

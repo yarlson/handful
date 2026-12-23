@@ -45,6 +45,8 @@ type acpTurn struct {
 	key     sessionKey
 	rc      runContext
 	cwd     string
+	// root is the turn's engine folder, whose .agents/skills holds the bot's skills.
+	root    string
 	conn    *acpConn
 	session string
 	act     *activityRecorder
@@ -96,7 +98,7 @@ func (r *Runner) runACPTurn(ctx context.Context, e acpEngine, bot core.Bot, t co
 	if key.roomID != "" {
 		act.botName = bot.Name
 	}
-	a := &acpTurn{r: r, e: e, program: e.program(r.cfg), bot: bot, t: t, key: key, rc: rc, cwd: cwd, act: act}
+	a := &acpTurn{r: r, e: e, program: e.program(r.cfg), bot: bot, t: t, key: key, rc: rc, cwd: cwd, root: root, act: act}
 	a.conn = &acpConn{w: p.stdin, in: p.in, silence: r.outputTimeout, handle: func(m acpMessage) { a.handle(ctx, m) }}
 	out, err := a.run(ctx, run, acpServers(servers), instructions)
 	act.closeOpen(context.WithoutCancel(ctx), nil)
@@ -120,7 +122,7 @@ func (a *acpTurn) run(ctx context.Context, run *claudeRun, servers []acpServer, 
 		return outcome{}, err
 	}
 	if setup.Modes.CurrentModeID != a.e.mode {
-		return outcome{}, fmt.Errorf(a.e.modeNotPinned, setup.Modes.CurrentModeID)
+		return outcome{}, fmt.Errorf(a.e.modeNotPinned, fmt.Sprintf("mode '%s'", setup.Modes.CurrentModeID))
 	}
 	model, refused, err := a.configure(ctx, run.Flags, setup.ConfigOptions)
 	if err != nil || refused.failed() {
@@ -238,7 +240,8 @@ func acpServers(servers map[string]mcpServer) []acpServer {
 // can't resume it; a compaction runs only on the stored one. Every setup brings the MCP servers
 // and Handful's instructions again: the engine keeps neither from an earlier process.
 func (a *acpTurn) setup(ctx context.Context, run *claudeRun, servers []acpServer, instructions string) (acpSetup, error) {
-	params := map[string]any{"cwd": a.cwd, "mcpServers": servers, "_meta": a.e.setupMeta(instructions)}
+	params := a.e.setupParams(instructions, a.root)
+	params["cwd"], params["mcpServers"] = a.cwd, servers
 	var res acpSetup
 	if run.Resume {
 		params["sessionId"] = run.SessionID

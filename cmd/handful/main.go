@@ -285,7 +285,7 @@ func serve(ctx context.Context, o options, log *slog.Logger) error {
 	work, endWork := svc.ServerContext(ctx)
 	defer endWork()
 	base := "http://" + ln.Addr().String()
-	runner := agent.NewRunner(svc, agent.Config{ClaudePath: o.claudePath, MCPURL: base + "/mcp", OAuthCallbackURL: base + "/oauth/callback", MaxParallel: o.MaxParallel, HelperModel: o.HelperModel, IdleCompaction: o.idleCompaction}, log)
+	runner := agent.NewRunner(svc, agent.Config{ClaudePath: o.claudePath, MCPURL: base + "/mcp", OAuthCallbackURL: base + "/oauth/callback", MaxParallel: o.MaxParallel, HelperModel: o.HelperModel, IdleCompaction: o.idleCompaction, AgyPath: o.Agy, Version: version}, log)
 	assets, err := ui.Assets()
 	if err != nil {
 		log.Warn("web UI not available", "err", err)

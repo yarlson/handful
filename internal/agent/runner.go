@@ -31,6 +31,10 @@ type Config struct {
 	// IdleCompaction reports whether the Idle compaction setting is on, when an idle compaction
 	// is due; nil stands for on.
 	IdleCompaction func() bool
+	// AgyPath is the Antigravity program.
+	AgyPath string
+	// Version is Handful's version, which it names to an ACP engine.
+	Version string
 }
 
 const (
@@ -701,12 +705,20 @@ func (o outcome) sessionMissing() bool {
 	return strings.Contains(o.resultText+o.stderr, "No conversation found")
 }
 
-// engineReady refuses a turn of a bot on an engine that Handful can't run yet.
-func engineReady(bot core.Bot) error {
+// engineReady refuses turn t of a bot on an engine that Handful can't run yet, or that can't run
+// that kind of turn yet.
+func engineReady(bot core.Bot, t core.Turn) error {
 	if bot.Engine == core.EngineClaude {
 		return nil
 	}
-	return fmt.Errorf("%s runs on %s, which Handful can't run yet; switch its engine to Claude Code in its Settings tab", bot.Name, core.EngineName(bot.Engine))
+	name := core.EngineName(bot.Engine)
+	if _, ok := acpEngines[bot.Engine]; !ok {
+		return fmt.Errorf("%s runs on %s, which Handful can't run yet; switch its engine to Claude Code in its Settings tab", bot.Name, name)
+	}
+	if t.Source == core.SourceCompact {
+		return fmt.Errorf("/compact is not available for a bot on %s yet", name)
+	}
+	return nil
 }
 
 func (r *Runner) execute(ctx context.Context, t core.Turn) {
@@ -728,7 +740,7 @@ func (r *Runner) execute(ctx context.Context, t core.Turn) {
 
 	bot, err := r.svc.GetBot(ctx, t.BotID)
 	if err == nil {
-		err = engineReady(bot)
+		err = engineReady(bot, t)
 	}
 	if err != nil {
 		fail(err)
@@ -746,7 +758,7 @@ func (r *Runner) execute(ctx context.Context, t core.Turn) {
 	// Approval waits run in the MCP session, which outlives the turn; end them with it.
 	defer r.svc.ExpireTurnApprovals(t.ID)
 
-	out, err := r.runTurnOnce(ctx, bot, t, &run)
+	out, err := r.runOnEngine(ctx, bot, t, &run)
 	switch {
 	case ctx.Err() != nil:
 		status, errText = r.recordInterrupt(bg, t, transcript, context.Cause(ctx))
@@ -761,6 +773,14 @@ func (r *Runner) execute(ctx context.Context, t core.Turn) {
 	default:
 		r.finishDelivery(bg, bot, t, run, delivered, out)
 	}
+}
+
+// runOnEngine runs turn t of bot on the bot's engine.
+func (r *Runner) runOnEngine(ctx context.Context, bot core.Bot, t core.Turn, run *claudeRun) (outcome, error) {
+	if e, ok := acpEngines[bot.Engine]; ok {
+		return r.runACPTurn(ctx, e, bot, t, run)
+	}
+	return r.runTurnOnce(ctx, bot, t, run)
 }
 
 // turnQueued is the status of a turn that goes back to the queue, after a usage limit.
@@ -960,7 +980,7 @@ func (r *Runner) prepare(ctx context.Context, bot core.Bot, t core.Turn) (claude
 		sessionID = update.Seat.ClaudeSessionID
 	}
 	system := systemPrompt(pc)
-	changes := contextUpdate(known, sessionID, system)
+	changes := promptUpdate(bot, known, sessionID, system)
 	run := claudeRun{
 		Prompt:       timestampLine(now) + changes + questions + eventRunNotes(ended) + inboxBlock(inbox) + heldOverflow(more) + prompt,
 		Command:      command,
@@ -972,13 +992,20 @@ func (r *Runner) prepare(ctx context.Context, bot core.Bot, t core.Turn) (claude
 		Flags:        flags,
 		HelperModel:  r.cfg.HelperModel,
 	}
-	if !run.Resume {
-		run.SessionID = uuid.NewString()
-		if err := r.saveSession(ctx, key, run.SessionID); err != nil {
-			return claudeRun{}, delivery{}, err
-		}
+	if err := r.newSession(ctx, key, bot.Engine, &run); err != nil {
+		return claudeRun{}, delivery{}, err
 	}
 	return run, delivered, nil
+}
+
+// newSession gives run a new Claude Code session, and stores it, when run resumes none. An
+// ACP engine names its session when the turn starts it, so run gets none here.
+func (r *Runner) newSession(ctx context.Context, key sessionKey, engine string, run *claudeRun) error {
+	if _, acp := acpEngines[engine]; run.Resume || acp {
+		return nil
+	}
+	run.SessionID = uuid.NewString()
+	return r.saveSession(ctx, key, run.SessionID)
 }
 
 // prepareEventRun builds the claude invocation of event run t: a new Claude session with the
@@ -1021,6 +1048,15 @@ func eventRunIDs(ends []core.EventRunEnd) []string {
 		ids = append(ids, e.ID)
 	}
 	return ids
+}
+
+// promptUpdate is contextUpdate for bot's session. An ACP engine gets the whole system prompt at
+// every session setup, so its turns need no update.
+func promptUpdate(bot core.Bot, stored core.KnownPrompt, sessionID, prompt string) string {
+	if _, ok := acpEngines[bot.Engine]; ok {
+		return ""
+	}
+	return contextUpdate(stored, sessionID, prompt)
 }
 
 // contextUpdate returns the block of the turn message that brings the Claude session sessionID,
@@ -1380,7 +1416,7 @@ func (r *Runner) runCompact(ctx context.Context, bot core.Bot, t core.Turn, sess
 // to fail.
 func (r *Runner) turnFailed(ctx context.Context, bot core.Bot, t core.Turn, flags runFlags, out outcome, fail func(error)) (string, string) {
 	if out.modelRejected() {
-		r.noteModelFailure(ctx, turnKey(bot.ID, t), bot.Name, t.ID, flags, out)
+		r.noteModelFailure(ctx, turnKey(bot.ID, t), bot, t.ID, flags, out)
 	} else {
 		fail(errors.New(out.errorText()))
 	}
@@ -1501,16 +1537,21 @@ func (a *activityRecorder) toolUses(ctx context.Context, ev streamEvent) {
 			continue
 		}
 		body := activityBody{Bot: a.botName, Tool: b.Name, Summary: summarizeToolUse(b.Name, b.Input), Status: "running", Subagent: ev.ParentToolUseID != nil}
-		e, err := a.svc.AppendEntry(ctx, a.botID, core.KindActivity, a.turnID, body)
-		if err != nil {
-			a.log.Error("record tool use", "turn", a.turnID, "err", err)
-			continue
-		}
-		a.entries[b.ID], a.ids[b.ID] = body, e.ID
-		if ev.ParentToolUseID != nil {
+		if a.start(ctx, b.ID, body) && ev.ParentToolUseID != nil {
 			a.parents[b.ID] = *ev.ParentToolUseID
 		}
 	}
+}
+
+// start records the tool call toolUseID as a new entry and reports whether it did.
+func (a *activityRecorder) start(ctx context.Context, toolUseID string, body activityBody) bool {
+	e, err := a.svc.AppendEntry(ctx, a.botID, core.KindActivity, a.turnID, body)
+	if err != nil {
+		a.log.Error("record tool use", "turn", a.turnID, "err", err)
+		return false
+	}
+	a.entries[toolUseID], a.ids[toolUseID] = body, e.ID
+	return true
 }
 
 // owns reports whether the recorder recorded the tool call toolUseID.

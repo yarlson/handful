@@ -38,7 +38,12 @@ type runFlags struct {
 // Bot outside a room; only a team has defaults) and checks the values that
 // Handful passes again, since a stored value may break a newer rule.
 func (r *Runner) settings(bot, room core.Bot) (runFlags, error) {
-	e := core.Resolve(bot, room.Team, r.svc.Defaults())
+	team, defaults := room.Team, r.svc.Defaults()
+	if _, acp := acpEngines[bot.Engine]; acp {
+		// The defaults name Claude models, so a bot on another engine runs on its own values only.
+		team, defaults = nil, core.Defaults{}
+	}
+	e := core.Resolve(bot, team, defaults)
 	f := runFlags{model: passedValue(e.Model, e.ModelSource), effort: passedValue(e.Effort, e.EffortSource), modelSource: e.ModelSource, post: core.PostMeta{Model: e.Model, Effort: e.Effort}}
 	if _, err := core.NormalizeModel(f.model); err != nil {
 		return runFlags{}, fmt.Errorf("the model %q (%s) can't be used: %s Change it in Settings", f.model, sourcePhrase(e.ModelSource), reasonOf(err))
@@ -162,16 +167,27 @@ func (r *Runner) noteInitModel(ctx context.Context, s *session, turnID, reported
 		return
 	}
 	rep := modelReport{requested: s.flags.model, id: reported, mismatch: modelMismatch(s.flags.model, reported)}
+	r.noteModel(ctx, s.key, s.bot.Name, turnID, rep, mismatchText("Claude Code", s.flags, reported))
+}
+
+// noteModel records rep, the model that the session key's engine reports running, and marks or
+// clears the bot's model attention. On a mismatch it writes text to the chat, once until the
+// requested or the reported model changes.
+func (r *Runner) noteModel(ctx context.Context, key sessionKey, botName, turnID string, rep modelReport, text string) {
 	r.mu.Lock()
-	prev := r.models[s.key.seat()]
-	r.models[s.key.seat()] = rep
+	prev := r.models[key.seat()]
+	r.models[key.seat()] = rep
 	r.mu.Unlock()
-	r.svc.SetModelAttention(s.key.botID, rep.mismatch)
+	r.svc.SetModelAttention(key.botID, rep.mismatch)
 	if !rep.mismatch || prev == rep {
 		return
 	}
-	text := fmt.Sprintf("Asked for `%s` (%s), Claude Code ran `%s`. Check the model in Settings.", rep.requested, sourcePhrase(s.flags.modelSource), reported)
-	r.modelEntry(ctx, s.key, s.bot.Name, turnID, "model-mismatch", text)
+	r.modelEntry(ctx, key, botName, turnID, "model-mismatch", text)
+}
+
+// mismatchText is the notice that engine ran the model reported in place of the one flags asked for.
+func mismatchText(engine string, flags runFlags, reported string) string {
+	return fmt.Sprintf("Asked for `%s` (%s), %s ran `%s`. Check the model in Settings.", flags.model, sourcePhrase(flags.modelSource), engine, reported)
 }
 
 // modelEntry writes a notice about the bot's model to its chat, or to the
@@ -193,21 +209,21 @@ func (o outcome) modelRejected() bool {
 	return o.failed() && (o.modelNotFound || strings.Contains(o.stderr, unrecognizedModel))
 }
 
-// noteModelFailure tells the user that Claude Code could not run the turn's
+// noteModelFailure tells the user that bot's engine could not run the turn's
 // model, names where the model comes from and marks the bot. The turn is
 // not retried: the next one runs when the user writes again, after changing
 // the setting.
-func (r *Runner) noteModelFailure(ctx context.Context, key sessionKey, botName, turnID string, flags runFlags, out outcome) {
-	reason := firstLine(out.errorText())
-	text := fmt.Sprintf("Claude Code couldn't run model `%s` (%s): %s", flags.model, sourcePhrase(flags.modelSource), reason)
+func (r *Runner) noteModelFailure(ctx context.Context, key sessionKey, bot core.Bot, turnID string, flags runFlags, out outcome) {
+	reason, engine := firstLine(out.errorText()), core.EngineName(bot.Engine)
+	text := fmt.Sprintf("%s couldn't run model `%s` (%s): %s", engine, flags.model, sourcePhrase(flags.modelSource), reason)
 	if flags.model == "" {
-		text = fmt.Sprintf("Claude Code couldn't run its model (%s): %s", sourcePhrase(flags.modelSource), reason)
+		text = fmt.Sprintf("%s couldn't run its model (%s): %s", engine, sourcePhrase(flags.modelSource), reason)
 	}
 	if strings.Contains(strings.ToLower(out.resultText+out.stderr), "organization") {
 		text += " Your organization's settings may limit which models you can use."
 	}
 	r.svc.SetModelAttention(key.botID, true)
-	r.modelEntry(ctx, key, botName, turnID, "model-error", text)
+	r.modelEntry(ctx, key, bot.Name, turnID, "model-error", text)
 }
 
 func firstLine(s string) string {

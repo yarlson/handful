@@ -513,8 +513,8 @@ func TestModelFailureNamesAnInheritedSourceAndOrganizationLimits(t *testing.T) {
 	ctx := context.Background()
 	bot := h.newBot(t)
 	out := outcome{resultError: true, modelNotFound: true, resultText: "Your organization does not allow this model.\nmore"}
-	h.runner.noteModelFailure(ctx, sessionKey{botID: bot.ID, roomID: ""}, bot.Name, "t1", runFlags{model: "opus", modelSource: core.SourceTeam}, out)
-	h.runner.noteModelFailure(ctx, sessionKey{botID: bot.ID, roomID: ""}, bot.Name, "t2", runFlags{modelSource: core.SourceEnv}, outcome{exitErr: os.ErrClosed, stderr: "[claude-code:unrecognized_model] {}"})
+	h.runner.noteModelFailure(ctx, sessionKey{botID: bot.ID, roomID: ""}, bot, "t1", runFlags{model: "opus", modelSource: core.SourceTeam}, out)
+	h.runner.noteModelFailure(ctx, sessionKey{botID: bot.ID, roomID: ""}, bot, "t2", runFlags{modelSource: core.SourceEnv}, outcome{exitErr: os.ErrClosed, stderr: "[claude-code:unrecognized_model] {}"})
 	entries, _ := h.svc.Entries(ctx, bot.ID, 0, 0)
 	var texts []string
 	for _, e := range entries {

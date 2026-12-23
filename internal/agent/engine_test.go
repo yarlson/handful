@@ -2,8 +2,6 @@ package agent
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -40,31 +38,6 @@ func TestABotWithNoStoredEngineRunsClaudeWithTheSameFlags(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("flags = %q; want %q", got, want)
-	}
-}
-
-// Until Handful runs Codex, a turn of a bot on it fails at once with a line
-// that names the engine, and starts no process.
-func TestATurnOfABotOnAnEngineNotBuiltYetFailsAtOnce(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t, "reply")
-	ctx := context.Background()
-	h.start(t)
-	for _, c := range []struct{ engine, want string }{
-		{core.EngineCodex, "Coder runs on Codex, which Handful can't run yet; switch its engine to Claude Code in its Settings tab"},
-	} {
-		name := map[string]string{core.EngineCodex: "Coder"}[c.engine]
-		bot, err := h.svc.CreateBotWithSettings(ctx, name, "", "", "", c.engine)
-		if err != nil {
-			t.Fatal(err)
-		}
-		failed := h.waitEntry(t, bot.ID, func(e core.Entry) bool { return e.Kind == core.KindEvent && bodyField(e, "type") == "turn-failed" })
-		if got := bodyField(failed, "text"); got != c.want {
-			t.Errorf("%s: failure = %q; want %q", c.engine, got, c.want)
-		}
-	}
-	if _, err := os.Stat(filepath.Join(h.dir, "args.log")); !os.IsNotExist(err) {
-		t.Fatalf("claude ran for a bot on another engine: %v", err)
 	}
 }
 

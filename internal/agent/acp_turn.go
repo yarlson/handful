@@ -26,9 +26,6 @@ const (
 	maxEngineInstructions = 64 << 10
 	// maxEngineRead bounds a file that the engine reads through Handful.
 	maxEngineRead = 8 << 20
-	// mcpToolCall is the name of the tool through which agy 1.5.29 and later calls every MCP
-	// tool; its input names the server.
-	mcpToolCall = "call_mcp_tool"
 )
 
 // acpCancelled answers a permission request of a turn that was stopped.
@@ -46,10 +43,18 @@ type acpTurn struct {
 	rc      runContext
 	cwd     string
 	// root is the turn's engine folder, whose .agents/skills holds the bot's skills.
-	root    string
-	conn    *acpConn
-	session string
-	act     *activityRecorder
+	root string
+	// env is the environment of the engine's program.
+	env []string
+	// calls are the turn's tool calls as their tool_call updates started them, by id: a
+	// permission request may name its call by id alone.
+	calls map[string]acpToolCall
+	// terminal is what the command of each tool call printed, by id, as far as its activity row
+	// shows it.
+	terminal map[string]string
+	conn     *acpConn
+	session  string
+	act      *activityRecorder
 	// answer is the agent's text since its last tool call: the turn's final text.
 	answer strings.Builder
 	// compacts is set when the engine lists the command "compact".
@@ -98,7 +103,7 @@ func (r *Runner) runACPTurn(ctx context.Context, e acpEngine, bot core.Bot, t co
 	if key.roomID != "" {
 		act.botName = bot.Name
 	}
-	a := &acpTurn{r: r, e: e, program: e.program(r.cfg), bot: bot, t: t, key: key, rc: rc, cwd: cwd, root: root, act: act}
+	a := &acpTurn{r: r, e: e, program: e.program(r.cfg), bot: bot, t: t, key: key, rc: rc, cwd: cwd, root: root, env: p.cmd.Env, calls: map[string]acpToolCall{}, terminal: map[string]string{}, act: act}
 	a.conn = &acpConn{w: p.stdin, in: p.in, silence: r.outputTimeout, handle: func(m acpMessage) { a.handle(ctx, m) }}
 	out, err := a.run(ctx, run, acpServers(servers), instructions)
 	act.closeOpen(context.WithoutCancel(ctx), nil)
@@ -116,6 +121,11 @@ func runContextOf(bot core.Bot, t core.Turn, roomID string, flags runFlags) runC
 func (a *acpTurn) run(ctx context.Context, run *claudeRun, servers []acpServer, instructions string) (outcome, error) {
 	if err := a.initialize(ctx); err != nil {
 		return outcome{}, err
+	}
+	if a.e.confirm != nil {
+		if err := a.e.confirm(a, ctx, a.env); err != nil {
+			return outcome{}, err
+		}
 	}
 	setup, err := a.setup(ctx, run, servers, instructions)
 	if err != nil {
@@ -431,6 +441,16 @@ type acpToolCall struct {
 	RawInput  json.RawMessage  `json:"rawInput"`
 	RawOutput json.RawMessage  `json:"rawOutput"`
 	Content   []acpToolContent `json:"content"`
+	// In is RawInput as the engine's input reads it.
+	In   acpInput `json:"-"`
+	Meta struct {
+		// IsMCPToolCall marks a call of an MCP tool, whose input names the server and the tool.
+		IsMCPToolCall bool `json:"is_mcp_tool_call"`
+		// TerminalOutputDelta is the next part of what the call's command printed.
+		TerminalOutputDelta struct {
+			Data string `json:"data"`
+		} `json:"terminal_output_delta"`
+	} `json:"_meta"`
 }
 
 // acpToolContent is one part of a tool call's content: text ("content") or a file change ("diff").
@@ -445,30 +465,27 @@ type acpToolContent struct {
 	NewText string  `json:"newText"`
 }
 
-// acpMCPCall is the input of a call through mcpToolCall.
-type acpMCPCall struct {
-	ServerName string          `json:"ServerName"`
-	ToolName   string          `json:"ToolName"`
-	Arguments  json.RawMessage `json:"Arguments"`
+// acpInput is what a tool call's raw input says, in the engine's own field names.
+type acpInput struct {
+	// MCP is the MCP tool that the call calls; its Server is empty for any other call.
+	MCP acpMCPCall
+	// Command is the command line of an execute call.
+	Command string
+	// Summary is the engine's own line for the call.
+	Summary string
+	// Content is the content of a file that the call writes.
+	Content string
 }
 
-// mcpCall is the MCP tool that tc calls through mcpToolCall; ok is false for any other call.
-func (tc acpToolCall) mcpCall() (c acpMCPCall, ok bool) {
-	if tc.Name != mcpToolCall {
-		return c, false
-	}
-	err := json.Unmarshal(tc.RawInput, &c)
-	return c, err == nil && c.ServerName != "" && c.ToolName != ""
+// acpMCPCall is a call of tool Tool of MCP server Server.
+type acpMCPCall struct {
+	Server, Tool string
+	Arguments    json.RawMessage
 }
 
 // handfuls reports whether tc calls a tool of Handful's MCP server.
 func (tc acpToolCall) handfuls() bool {
-	if c, ok := tc.mcpCall(); ok {
-		return c.ServerName == mcpServerName
-	}
-	// An ACP engine names a tool of an MCP server "mcp_<server>_<tool>". A connector's name has no
-	// "_" and is never mcpServerName.
-	return strings.HasPrefix(tc.Name, "mcp_"+mcpServerName+"_")
+	return tc.In.MCP.Server == mcpServerName
 }
 
 // update records a session update: the agent's text, its tool calls as activity rows, the commands
@@ -500,8 +517,12 @@ func (a *acpTurn) update(ctx context.Context, params json.RawMessage) {
 	}
 	if u.SessionUpdate == "tool_call" {
 		a.answer.Reset()
+		a.calls[tc.ID] = tc
 	}
-	a.toolActivity(ctx, tc)
+	if d := tc.Meta.TerminalOutputDelta.Data; d != "" && len(a.terminal[tc.ID]) <= maxActivityText {
+		a.terminal[tc.ID] += d
+	}
+	a.toolActivity(ctx, a.known(tc))
 }
 
 // answerChunk adds the text of an agent_message_chunk update to the turn's answer.
@@ -560,9 +581,11 @@ func (a *acpTurn) toolActivity(ctx context.Context, tc acpToolCall) {
 	if tc.handfuls() {
 		return
 	}
-	body := activityBody{Bot: a.act.botName, Tool: cmp.Or(tc.Name, tc.Title), Summary: activitySummary(tc), Status: activityStatus(tc.Status)}
+	// A call with no tool name is named as its card would be.
+	tool, _ := cardForm(tc)
+	body := activityBody{Bot: a.act.botName, Tool: cmp.Or(tc.Name, tool, tc.Title), Summary: activitySummary(tc), Status: activityStatus(tc.Status)}
 	if body.Status != "running" {
-		body.Output = truncate(tc.output(), maxActivityText)
+		body.Output = truncate(cmp.Or(tc.output(), a.terminal[tc.ID]), maxActivityText)
 	}
 	prev, ok := a.act.entries[tc.ID]
 	if !ok {
@@ -591,13 +614,7 @@ func activitySummary(tc acpToolCall) string {
 	if tool, input := cardForm(tc); tool != tc.Name {
 		return summarizeToolUse(tool, input)
 	}
-	var in struct {
-		ToolSummary string `json:"toolSummary"`
-	}
-	if json.Unmarshal(tc.RawInput, &in) == nil && in.ToolSummary != "" {
-		return truncate(in.ToolSummary, 200)
-	}
-	return truncate(tc.Title, 200)
+	return truncate(cmp.Or(tc.In.Summary, tc.Title), 200)
 }
 
 // output is the text that a finished tool call returned.
@@ -651,26 +668,19 @@ func (tc acpToolCall) diff() *acpToolContent {
 // cardForm is tool call tc as Handful's approval card and the reviewer rule know it: a read as
 // Read, a command as Bash, a file change as Edit or Write, and any other call by its own name.
 func cardForm(tc acpToolCall) (string, json.RawMessage) {
-	if c, ok := tc.mcpCall(); ok {
+	if c := tc.In.MCP; c.Server != "" {
 		// A connector's tool, under the name that the grants of Claude Code bots use.
 		if len(c.Arguments) == 0 {
 			c.Arguments = json.RawMessage("{}")
 		}
-		return "mcp__" + c.ServerName + "__" + c.ToolName, c.Arguments
+		return "mcp__" + c.Server + "__" + c.Tool, c.Arguments
 	}
 	file := cmp.Or(tc.paths()...)
 	if tc.Kind == "read" || tc.Kind == "search" {
 		return "Read", mustJSON(map[string]string{"file_path": file})
 	}
 	if tc.Kind == "execute" {
-		var in struct {
-			CommandLine string `json:"CommandLine"`
-			ToolSummary string `json:"toolSummary"`
-		}
-		if json.Unmarshal(tc.RawInput, &in) != nil || in.CommandLine == "" {
-			in.CommandLine = tc.Title
-		}
-		return "Bash", mustJSON(map[string]string{"command": in.CommandLine, "description": in.ToolSummary})
+		return "Bash", mustJSON(map[string]string{"command": cmp.Or(tc.In.Command, tc.Title), "description": tc.In.Summary})
 	}
 	if tc.Kind == "edit" || tc.Kind == "delete" || tc.Kind == "move" {
 		return fileChangeCard(tc, file)
@@ -685,15 +695,11 @@ func fileChangeCard(tc acpToolCall, file string) (string, json.RawMessage) {
 	if d != nil && d.OldText != nil {
 		return "Edit", mustJSON(map[string]string{"file_path": cmp.Or(d.Path, file), "old_string": *d.OldText, "new_string": d.NewText})
 	}
-	var in struct {
-		Content string `json:"Content"`
-	}
+	content := tc.In.Content
 	if d != nil {
-		file, in.Content = cmp.Or(d.Path, file), d.NewText
-	} else if json.Unmarshal(tc.RawInput, &in) != nil {
-		in.Content = ""
+		file, content = cmp.Or(d.Path, file), d.NewText
 	}
-	return "Write", mustJSON(map[string]string{"file_path": file, "content": in.Content})
+	return "Write", mustJSON(map[string]string{"file_path": file, "content": content})
 }
 
 // mustJSON encodes v, whose type always encodes.
@@ -720,7 +726,7 @@ func (a *acpTurn) permission(ctx context.Context, params json.RawMessage) (any, 
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &acpError{Code: -32602, Message: "Handful could not read the permission request: " + err.Error()}
 	}
-	allow, err := a.permits(ctx, p.ToolCall)
+	allow, err := a.permits(ctx, a.known(p.ToolCall))
 	select {
 	case <-ctx.Done():
 		return acpCancelled, nil
@@ -739,6 +745,36 @@ func (a *acpTurn) permission(ctx context.Context, params json.RawMessage) (any, 
 		}
 	}
 	return acpCancelled, nil
+}
+
+// known is tool call tc, of an update or a permission request, with what its tool_call update
+// showed and tc leaves out, and its input read.
+func (a *acpTurn) known(tc acpToolCall) acpToolCall {
+	tc = a.merged(tc)
+	tc.In = a.e.input(tc)
+	return tc
+}
+
+// merged is tc with what its tool_call update showed and tc leaves out.
+func (a *acpTurn) merged(tc acpToolCall) acpToolCall {
+	start, ok := a.calls[tc.ID]
+	if !ok {
+		return tc
+	}
+	start.Kind, start.Title, start.Status = cmp.Or(tc.Kind, start.Kind), cmp.Or(tc.Title, start.Title), cmp.Or(tc.Status, start.Status)
+	if len(tc.RawInput) > 0 {
+		start.RawInput = tc.RawInput
+	}
+	if len(tc.Locations) > 0 {
+		start.Locations = tc.Locations
+	}
+	if len(tc.Content) > 0 {
+		start.Content = tc.Content
+	}
+	if len(tc.RawOutput) > 0 {
+		start.RawOutput = tc.RawOutput
+	}
+	return start
 }
 
 // permits decides on tool call tc. Handful's own tools need no card. A read or a search needs
@@ -828,7 +864,8 @@ func lineRange(text string, line, limit int) string {
 // dataDir or a folder that can hold one, by its path or by the real path it links to.
 func secretPath(dataDir, cwd, file string) bool {
 	if !filepath.IsAbs(file) {
-		file = filepath.Join(cwd, file)
+		// Not filepath.Join: it removes "link/.." before EvalSymlinks can follow the link.
+		file = cwd + string(filepath.Separator) + file
 	}
 	files := []string{filepath.Clean(file)}
 	if real, err := filepath.EvalSymlinks(file); err == nil {
@@ -974,10 +1011,26 @@ func (r *Runner) startACP(e acpEngine, botID, cwd, skillsRoot string) (*acpProce
 		return nil, fmt.Errorf("create the folder of %s: %w", e.name, err)
 	}
 	program := e.program(r.cfg)
+	env, err := r.environ(), error(nil)
+	if e.launch != nil {
+		env, err = e.launch(r, home, env)
+	}
+	var p *acpProcess
+	if err == nil {
+		p, err = r.startProgram(program, e.args(skillsRoot, home), cwd, env)
+	}
+	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf(e.notFound, program)
+	}
+	return p, err
+}
+
+// startProgram starts program with args in cwd and env, and reads its messages, a line each.
+func (r *Runner) startProgram(program string, args []string, cwd string, env []string) (*acpProcess, error) {
 	ctx, kill := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(ctx, program, e.args(skillsRoot, home)...)
+	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.Dir = cwd
-	cmd.Env = r.environ()
+	cmd.Env = env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
 	cmd.WaitDelay = processWaitDelay
@@ -995,9 +1048,6 @@ func (r *Runner) startACP(e acpEngine, botID, cwd, skillsRoot string) (*acpProce
 	}
 	if err := cmd.Start(); err != nil {
 		kill()
-		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf(e.notFound, program)
-		}
 		return nil, fmt.Errorf("start %s: %w", program, err)
 	}
 	// The record lets the next server end this process group if this one crashes.

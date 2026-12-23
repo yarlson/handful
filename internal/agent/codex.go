@@ -1,0 +1,344 @@
+package agent
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"unicode/utf8"
+)
+
+// codexProfile is the id of Handful's Codex permission profile: read-only, no network, approvals
+// by the user, and no access to handfulSecrets.
+const codexProfile = "handful"
+
+// codexMode is the session mode of codexProfile, "permission-profile:<id>".
+const codexMode = "permission-profile:handful"
+
+var codex = acpEngine{
+	name:    "Codex",
+	program: func(c Config) string { return c.CodexAcpPath },
+	home:    "codex",
+	args:    func(string, string) []string { return nil },
+	// 2.13.0 is the first codex-acp that keeps INITIAL_AGENT_MODE on a resumed session.
+	minVersion: "2.13.0",
+	appendsPrompt: func(capabilities json.RawMessage) bool {
+		var c struct {
+			SessionCapabilities struct {
+				SystemPrompt          json.RawMessage `json:"systemPrompt"`
+				AdditionalDirectories json.RawMessage `json:"additionalDirectories"`
+			} `json:"sessionCapabilities"`
+		}
+		return json.Unmarshal(capabilities, &c) == nil && c.SessionCapabilities.SystemPrompt != nil && c.SessionCapabilities.AdditionalDirectories != nil
+	},
+	// Codex finds skills in .agents/skills under the working folder and each additional folder.
+	setupParams: func(instructions, skillsRoot string) map[string]any {
+		return map[string]any{
+			"systemPrompt":          map[string]any{"mode": "append", "content": []map[string]string{{"type": "text", "text": instructions}}},
+			"additionalDirectories": []string{skillsRoot},
+		}
+	},
+	input:         codexInput,
+	launch:        (*Runner).launchCodex,
+	confirm:       (*acpTurn).confirmCodexProfile,
+	mode:          codexMode,
+	modelOption:   "model",
+	effortOption:  "reasoning_effort",
+	skillPrefix:   "$",
+	notFound:      "Codex is not set up: Handful could not find the program '%s'. Install it with npm install -g @agentclientprotocol/codex-acp, sign in with codex login, then try again, or switch this bot's engine in its Settings.",
+	signedOut:     "This bot is not signed in to Codex. Run codex login in a terminal, then try again. With an API key, run printenv OPENAI_API_KEY | codex login --with-api-key. Codex said: %[2]s",
+	modeNotPinned: "Handful stopped this turn: Codex did not start in Handful's permission profile, which asks you before it changes files or uses the network and keeps Handful's secret files unreadable. Codex reported: %s. Check the sandbox, approval and permission settings in your Codex config in ~/.codex, or switch this bot's engine in its Settings.",
+	prompt: enginePrompt{
+		instructionFiles: "Codex loads AGENTS.md from ~/.codex and from the repository root down to your working directory; when you work in a repository elsewhere, read its CLAUDE.md and AGENTS.md first.",
+		standing:         antigravity.prompt.standing,
+		renamedTools:     acpRenamedTools,
+		longCommands:     acpLongCommands,
+	},
+}
+
+// codexLauncher is the name of the program in the bot's Codex folder that codex-acp starts as
+// Codex (CODEX_PATH): the Codex that codex-acp brings, with Handful's profile in its settings.
+const codexLauncher = "codex"
+
+// launchCodex writes the bot's Codex launcher in home and returns env for codex-acp: it starts
+// the launcher in Handful's profile. CODEX_CONFIG goes, since codex-acp gives it to each session
+// after the launcher's settings.
+func (r *Runner) launchCodex(home string, env []string) ([]string, error) {
+	program, err := exec.LookPath(r.cfg.CodexAcpPath)
+	if err != nil {
+		return nil, err
+	}
+	bundled, err := bundledCodex(program)
+	if err != nil {
+		return nil, err
+	}
+	flags, err := codexProfileFlags(r.svc.DataDir())
+	if err != nil {
+		return nil, err
+	}
+	// codex-acp runs its own Codex as node <bin/codex.js>; the launcher does the same.
+	var script strings.Builder
+	script.WriteString("#!/bin/sh\nexec node " + shellQuote(bundled) + ` "$@"`)
+	for _, f := range flags {
+		script.WriteString(" -c " + shellQuote(f))
+	}
+	launcher := filepath.Join(home, codexLauncher)
+	if err := replaceFile(launcher, script.String()+"\n"); err != nil {
+		return nil, fmt.Errorf("write the Codex launcher %s: %w", launcher, err)
+	}
+	env = slices.DeleteFunc(env, func(v string) bool {
+		name, _, _ := strings.Cut(v, "=")
+		return name == "CODEX_CONFIG" || name == "CODEX_PATH" || name == "INITIAL_AGENT_MODE"
+	})
+	return append(env, "CODEX_PATH="+launcher, "INITIAL_AGENT_MODE="+codexMode), nil
+}
+
+// replaceFile puts an executable file with text at file in one step: another turn of the bot may
+// start the file meanwhile.
+func replaceFile(file, text string) error {
+	f, err := os.CreateTemp(filepath.Dir(file), "."+filepath.Base(file)+"-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.WriteString(text)
+	err = cmp.Or(err, f.Chmod(0o700), f.Close())
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), file)
+}
+
+// bundledCodex is the Codex that codex-acp at program runs: the bin/codex.js of the @openai/codex
+// package that Node finds from codex-acp's own file, in the nearest node_modules folder above it.
+func bundledCodex(program string) (string, error) {
+	real, err := filepath.EvalSymlinks(program)
+	if err != nil {
+		return "", err
+	}
+	for dir := filepath.Dir(real); ; dir = filepath.Dir(dir) {
+		file := filepath.Join(dir, "node_modules", "@openai", "codex", "bin", "codex.js")
+		_, err := os.Stat(file)
+		if err == nil {
+			return file, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		if filepath.Dir(dir) == dir {
+			return "", fmt.Errorf("Codex is not set up: Handful could not find the Codex that %s brings (@openai/codex in a node_modules folder above it). Install codex-acp with npm install -g @agentclientprotocol/codex-acp, then try again, or switch this bot's engine in its Settings.", real) //nolint:staticcheck // the chat shows this sentence as it is
+		}
+	}
+}
+
+// codexProfileFlags are the -c settings that define Handful's profile and make it the one that
+// Codex uses, for the data folder dataDir. They win over every Codex config file.
+func codexProfileFlags(dataDir string) ([]string, error) {
+	denied, err := codexDenied(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]string, len(denied))
+	for i, p := range denied {
+		entries[i] = tomlString(p) + `="deny"`
+	}
+	profile := "permissions." + codexProfile + "."
+	return []string{
+		profile + `description="Handful bot profile"`,
+		profile + `extends=":read-only"`,
+		profile + "network.enabled=false",
+		profile + "filesystem={" + strings.Join(entries, ",") + "}",
+		"default_permissions=" + tomlString(codexProfile),
+		`approval_policy="on-request"`,
+		`approvals_reviewer="user"`,
+	}, nil
+}
+
+// codexDenied are the paths of handfulSecrets in dataDir, under its path and its real path, as
+// Codex deny entries: a folder's entry covers what it holds, and "*" is a pattern.
+func codexDenied(dataDir string) ([]string, error) {
+	roots := []string{absolute(dataDir)}
+	if real, err := filepath.EvalSymlinks(dataDir); err == nil && real != roots[0] {
+		roots = append(roots, real)
+	}
+	var denied []string
+	for _, root := range roots {
+		// A deny entry is a pattern, and its text must be the folder's exact name.
+		if !utf8.ValidString(root) || strings.ContainsAny(root, "*?[]{}") {
+			return nil, fmt.Errorf("Handful can't keep Codex out of its secret files: the data folder %q has a name that a Codex permission entry can't hold. Move the data folder, or switch this bot's engine in its Settings.", root) //nolint:staticcheck // the chat shows this sentence as it is
+		}
+		for _, p := range handfulSecrets {
+			denied = append(denied, filepath.Join(root, strings.TrimSuffix(p, "/**")))
+		}
+	}
+	return denied, nil
+}
+
+// tomlString is s as a TOML basic string. JSON's string escapes are all TOML escapes too.
+func tomlString(s string) string {
+	data, err := json.Marshal(s)
+	if err != nil {
+		panic(err) // a string always encodes
+	}
+	return string(data)
+}
+
+// shellQuote is s as one word of a sh command line.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// confirmCodexProfile asks a Codex app-server, started through the bot's launcher, whether a
+// session in the turn's folder runs in Handful's profile: the config that Codex reads there,
+// with every config file and the launcher's settings, and the policy of a thread that it would
+// start. A setting that differs fails the turn with modeNotPinned.
+func (a *acpTurn) confirmCodexProfile(ctx context.Context, env []string) error {
+	launcher := filepath.Join(a.r.engineHome(a.e, a.bot.ID), codexLauncher)
+	p, err := a.r.startProgram(launcher, []string{"app-server"}, a.cwd, env)
+	if err != nil {
+		return err
+	}
+	conn := &acpConn{w: p.stdin, in: p.in, silence: a.r.outputTimeout, handle: func(acpMessage) {}}
+	differs, err := codexProfileDiffers(ctx, conn, a.cwd, a.r.cfg.Version, a.r.svc.DataDir())
+	a.r.stopACP(p)
+	if err != nil {
+		if errors.Is(err, errACPEnded) {
+			err = errors.New(stderrTail(p.stderr))
+		}
+		// The check's error is not the turn's engine error: failure must not read it as one.
+		return fmt.Errorf("Handful stopped this turn: it could not check that Codex runs in Handful's permission profile: %w", err) //nolint:staticcheck // the chat shows this sentence as it is
+	}
+	if differs != "" {
+		return fmt.Errorf(a.e.modeNotPinned, differs)
+	}
+	return nil
+}
+
+// codexConfig is what a Codex app-server's config/read reports of the settings of Handful's
+// profile.
+type codexConfig struct {
+	ApprovalPolicy     any `json:"approval_policy"`
+	ApprovalsReviewer  any `json:"approvals_reviewer"`
+	DefaultPermissions any `json:"default_permissions"`
+	Permissions        map[string]struct {
+		Extends        any            `json:"extends"`
+		WorkspaceRoots any            `json:"workspace_roots"`
+		Filesystem     map[string]any `json:"filesystem"`
+		Network        struct {
+			Enabled any `json:"enabled"`
+		} `json:"network"`
+	} `json:"permissions"`
+}
+
+// codexThread is what a Codex app-server's thread/start reports of a thread's policy.
+type codexThread struct {
+	ApprovalPolicy    any `json:"approvalPolicy"`
+	ApprovalsReviewer any `json:"approvalsReviewer"`
+	Sandbox           struct {
+		Type          any `json:"type"`
+		NetworkAccess any `json:"networkAccess"`
+	} `json:"sandbox"`
+	ActivePermissionProfile struct {
+		ID any `json:"id"`
+	} `json:"activePermissionProfile"`
+}
+
+// codexProfileDiffers asks the app-server on conn about a session in cwd, and returns the first
+// setting that differs from Handful's profile for dataDir, with the value that Codex reported;
+// "" when none does.
+func codexProfileDiffers(ctx context.Context, conn *acpConn, cwd, version, dataDir string) (string, error) {
+	var ignored json.RawMessage
+	initialize := map[string]any{"clientInfo": map[string]string{"name": "handful", "title": "Handful", "version": version}, "capabilities": map[string]bool{"experimentalApi": true}}
+	if err := conn.call(ctx, "initialize", initialize, &ignored); err != nil {
+		return "", err
+	}
+	var read struct {
+		Config codexConfig `json:"config"`
+	}
+	if err := conn.call(ctx, "config/read", map[string]any{"cwd": cwd}, &read); err != nil {
+		return "", err
+	}
+	var thread codexThread
+	if err := conn.call(ctx, "thread/start", map[string]any{"cwd": cwd, "ephemeral": true}, &thread); err != nil {
+		return "", err
+	}
+	denied, err := codexDenied(dataDir)
+	if err != nil {
+		return "", err
+	}
+	c, profile := read.Config, read.Config.Permissions[codexProfile]
+	settings := []struct {
+		name       string
+		have, want any
+	}{
+		{"approval_policy", c.ApprovalPolicy, "on-request"},
+		{"approvals_reviewer", c.ApprovalsReviewer, "user"},
+		{"default_permissions", c.DefaultPermissions, codexProfile},
+		{"permissions.handful.extends", profile.Extends, ":read-only"},
+		{"permissions.handful.workspace_roots", profile.WorkspaceRoots, nil},
+		{"permissions.handful.network.enabled", profile.Network.Enabled, false},
+		{"thread approvalPolicy", thread.ApprovalPolicy, "on-request"},
+		{"thread approvalsReviewer", thread.ApprovalsReviewer, "user"},
+		{"thread sandbox type", thread.Sandbox.Type, "readOnly"},
+		{"thread sandbox networkAccess", thread.Sandbox.NetworkAccess, false},
+		{"thread activePermissionProfile", thread.ActivePermissionProfile.ID, codexProfile},
+	}
+	for _, s := range settings {
+		if have := jsonText(s.have); have != jsonText(s.want) {
+			return s.name + " " + truncate(have, 200), nil
+		}
+	}
+	return filesystemDiffers(profile.Filesystem, denied), nil
+}
+
+// filesystemDiffers returns the first entry of the profile's filesystem table that differs from
+// a deny of each path in denied, or that gives access to another path; "" when none does. Its
+// entries that are not access ("glob_scan_max_depth") don't count.
+func filesystemDiffers(filesystem map[string]any, denied []string) string {
+	for _, p := range denied {
+		if filesystem[p] != "deny" {
+			return fmt.Sprintf("permissions.handful.filesystem %q %s", p, jsonText(filesystem[p]))
+		}
+	}
+	for _, p := range slices.Sorted(maps.Keys(filesystem)) {
+		if access, ok := filesystem[p].(string); ok && access != "deny" {
+			return fmt.Sprintf("permissions.handful.filesystem %q %s", p, jsonText(access))
+		}
+	}
+	return ""
+}
+
+// jsonText is v as JSON, for comparing and quoting what Codex reported.
+func jsonText(v any) string {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Sprint(v)
+	}
+	return string(data)
+}
+
+// codexInput reads a tool call of codex-acp: a command in command, or a call of an MCP tool,
+// marked in _meta, whose input names the server, the tool and its arguments.
+func codexInput(tc acpToolCall) acpInput {
+	var in struct {
+		Command   string          `json:"command"`
+		Server    string          `json:"server"`
+		Tool      string          `json:"tool"`
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	if len(tc.RawInput) > 0 && json.Unmarshal(tc.RawInput, &in) != nil {
+		return acpInput{}
+	}
+	if !tc.Meta.IsMCPToolCall || in.Server == "" || in.Tool == "" {
+		return acpInput{Command: in.Command}
+	}
+	return acpInput{MCP: acpMCPCall{Server: in.Server, Tool: in.Tool, Arguments: in.Arguments}}
+}

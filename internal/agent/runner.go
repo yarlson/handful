@@ -33,6 +33,8 @@ type Config struct {
 	IdleCompaction func() bool
 	// AgyPath is the Antigravity program.
 	AgyPath string
+	// CodexAcpPath is the Codex ACP adapter program.
+	CodexAcpPath string
 	// Version is Handful's version, which it names to an ACP engine.
 	Version string
 }
@@ -724,14 +726,6 @@ func (o outcome) sessionMissing() bool {
 	return strings.Contains(o.resultText+o.stderr, "No conversation found")
 }
 
-// engineReady refuses the turns of a bot on an engine that Handful can't run yet.
-func engineReady(bot core.Bot) error {
-	if _, ok := acpEngines[bot.Engine]; ok || bot.Engine == core.EngineClaude {
-		return nil
-	}
-	return fmt.Errorf("%s runs on %s, which Handful can't run yet; switch its engine to Claude Code in its Settings tab", bot.Name, core.EngineName(bot.Engine))
-}
-
 func (r *Runner) execute(ctx context.Context, t core.Turn) {
 	// Bookkeeping after the turn uses its own context: an interrupt cancels ctx.
 	bg := context.WithoutCancel(ctx)
@@ -750,9 +744,6 @@ func (r *Runner) execute(ctx context.Context, t core.Turn) {
 	}
 
 	bot, err := r.svc.GetBot(ctx, t.BotID)
-	if err == nil {
-		err = engineReady(bot)
-	}
 	if err != nil {
 		fail(err)
 		return

@@ -53,10 +53,11 @@ type claudeRun struct {
 // handfulSecrets are the files and folders of the data folder that hold Handful's secrets:
 // its API key, the MCP configs of running bots with their per-run tokens, connector sign-ins
 // and settings, the database with every copy of it: yargpt.db and its WAL files, the move's
-// backup folder, and handful-after-move.db and its stamped copies, and each bot's Antigravity
-// folder, where Antigravity keeps the bot's sessions and their setup. Paths are relative
+// backup folder, and handful-after-move.db and its stamped copies, each bot's Antigravity
+// folder, where Antigravity keeps the bot's sessions and their setup, and each bot's Codex
+// folder, whose launcher sets the bot's Codex permission profile. Paths are relative
 // to the data folder, in Claude Code's gitignore-style patterns; "*" stays in one folder.
-var handfulSecrets = []string{"ui-key", "run/**", "oauth/**", "connectors.json", "*.db*", "backup/**", "bots/*/antigravity/**"}
+var handfulSecrets = []string{"ui-key", "run/**", "oauth/**", "connectors.json", "*.db*", "backup/**", "bots/*/antigravity/**", "bots/*/codex/**"}
 
 // turnSettings is the --settings value of every claude run. It turns off auto memory and the
 // Co-Authored-By and "Generated with Claude Code" lines that Claude Code adds to commits and

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -20,6 +21,10 @@ import (
 // tests start it as a bot's engine program.
 func TestMain(m *testing.M) {
 	if scenario := os.Getenv("FAKE_ACP"); scenario != "" {
+		// Codex's launcher starts node <bin/codex.js> app-server.
+		if len(os.Args) > 2 && os.Args[2] == "app-server" {
+			os.Exit(runFakeAppServer(scenario, os.Args[3:], os.Stdin, os.Stdout))
+		}
 		os.Exit(runFakeACP(scenario, os.Args[1:], os.Stdin, os.Stdout))
 	}
 	os.Exit(m.Run())
@@ -37,6 +42,11 @@ func TestMain(m *testing.M) {
 // lists no values for its options; "compact" lists the commands compact and deploy, and runs
 // /compact; "commands" lists deploy only; "quota" fails each prompt with a quota error; "cost"
 // reports a session cost of $0.50 more after each prompt.
+//
+// A scenario that starts with "codex" is codex-acp 2.16.1: "codex" answers as "reply";
+// "codex-tools" makes the tool calls of TestACodexTurnAsksForToolsThroughHandful; "codex-old"
+// reports version 2.12.1; "codex-agentmode" starts in mode "agent"; "codex-signedout" refuses a
+// session. Its app-server is runFakeAppServer.
 type fakeACP struct {
 	scenario string
 	args     []string
@@ -71,6 +81,10 @@ func runFakeACP(scenario string, args []string, in io.Reader, out io.Writer) int
 	cwd, _ := os.Getwd()
 	f.logf("args %s", strings.Join(args, " "))
 	f.logf("cwd %s", cwd)
+	if f.codex() {
+		f.logf("env CODEX_PATH=%s INITIAL_AGENT_MODE=%s CODEX_CONFIG=%s", os.Getenv("CODEX_PATH"), os.Getenv("INITIAL_AGENT_MODE"), os.Getenv("CODEX_CONFIG"))
+		f.model = "gpt-6.2-sol"
+	}
 	for {
 		m, ok := f.read()
 		if !ok {
@@ -83,6 +97,10 @@ func runFakeACP(scenario string, args []string, in io.Reader, out io.Writer) int
 			return code
 		}
 	}
+}
+
+func (f *fakeACP) codex() bool {
+	return strings.HasPrefix(f.scenario, "codex")
 }
 
 func (f *fakeACP) logf(format string, args ...any) {
@@ -144,9 +162,10 @@ func (f *fakeACP) request(method string, params map[string]any) {
 // serve answers request m, and returns the exit code when the program ends with it, else -1.
 func (f *fakeACP) serve(m fakeMessage) int {
 	var p struct {
-		SessionID string `json:"sessionId"`
-		ConfigID  string `json:"configId"`
-		Value     string `json:"value"`
+		SessionID             string   `json:"sessionId"`
+		ConfigID              string   `json:"configId"`
+		Value                 string   `json:"value"`
+		AdditionalDirectories []string `json:"additionalDirectories"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
 	switch m.Method {
@@ -157,12 +176,12 @@ func (f *fakeACP) serve(m fakeMessage) int {
 		}
 		f.respond(m.ID, f.initialize())
 	case "session/new":
-		if f.scenario == "signedout" {
+		if f.scenario == "signedout" || f.scenario == "codex-signedout" {
 			f.fail(m.ID, -32000, "Authentication required")
 			return -1
 		}
 		f.session = "s-new"
-		f.logSkills()
+		f.logSkills(p.AdditionalDirectories)
 		f.respond(m.ID, f.setup())
 		f.listCommands()
 	case "session/resume":
@@ -171,7 +190,7 @@ func (f *fakeACP) serve(m fakeMessage) int {
 			return -1
 		}
 		f.session = p.SessionID
-		f.logSkills()
+		f.logSkills(p.AdditionalDirectories)
 		f.respond(m.ID, f.setup())
 		f.listCommands()
 		if f.scenario == "cost" {
@@ -188,6 +207,17 @@ func (f *fakeACP) serve(m fakeMessage) int {
 }
 
 func (f *fakeACP) initialize() map[string]any {
+	if f.codex() {
+		version := "2.16.1"
+		if f.scenario == "codex-old" {
+			version = "2.12.1"
+		}
+		return map[string]any{
+			"protocolVersion":   1,
+			"agentInfo":         map[string]string{"name": "@agentclientprotocol/codex-acp", "title": "Codex", "version": version},
+			"agentCapabilities": map[string]any{"sessionCapabilities": map[string]any{"resume": map[string]any{}, "additionalDirectories": map[string]any{}, "systemPrompt": map[string]any{}}},
+		}
+	}
 	version := "1.5.23"
 	if f.scenario == "old" {
 		version = "1.4.9"
@@ -207,8 +237,15 @@ func (f *fakeACP) initialize() map[string]any {
 
 func (f *fakeACP) setup() map[string]any {
 	mode := "default"
-	if f.scenario == "plan" {
+	switch f.scenario {
+	case "plan":
 		mode = "accept-edits"
+	case "codex-agentmode":
+		mode = "agent"
+	default:
+		if f.codex() {
+			mode = "permission-profile:handful"
+		}
 	}
 	return map[string]any{"sessionId": f.session, "modes": map[string]any{"currentModeId": mode}, "configOptions": f.options()}
 }
@@ -224,6 +261,12 @@ func (f *fakeACP) options() []any {
 		}
 		return map[string]any{"id": id, "type": "select", "currentValue": current, "options": options}
 	}
+	if f.codex() {
+		return []any{
+			option("model", f.model, "gpt-6.2-sol", "gpt-6.2-mini"),
+			option("reasoning_effort", f.effort, "low", "medium", "high", "xhigh", "max"),
+		}
+	}
 	return []any{
 		option("model", f.model, "gemini-4-neon", "gemini-4-carbon", "gemini-refused"),
 		option("thought_level", f.effort, "low", "medium", "high", "xhigh"),
@@ -238,19 +281,24 @@ func (f *fakeACP) setOption(id json.RawMessage, option, value string) {
 	if option == "model" && f.scenario != "swap" {
 		f.model = value
 	}
-	if option == "thought_level" {
+	if option == "thought_level" || option == "reasoning_effort" {
 		f.effort = value
 	}
 	f.respond(id, map[string]any{"configOptions": f.options()})
 }
 
-// logSkills logs each file in the skills folder of the --add-dir folder, with its text.
-func (f *fakeACP) logSkills() {
-	i := slices.Index(f.args, "--add-dir")
-	if i < 0 || i+1 >= len(f.args) {
+// logSkills logs each file in the skills folder of the --add-dir folder, or else of the first of
+// the session's additional folders, with its text.
+func (f *fakeACP) logSkills(additional []string) {
+	var dir string
+	if i := slices.Index(f.args, "--add-dir"); i >= 0 && i+1 < len(f.args) {
+		dir = f.args[i+1]
+	} else if len(additional) > 0 {
+		dir = additional[0]
+	} else {
 		return
 	}
-	root := filepath.Join(f.args[i+1], ".agents", "skills")
+	root := filepath.Join(dir, ".agents", "skills")
 	_ = filepath.WalkDir(root, func(file string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -298,6 +346,8 @@ func (f *fakeACP) prompt(m fakeMessage) {
 		f.tools()
 	case "search":
 		f.search()
+	case "codex-tools":
+		f.codexTools()
 	case "wait":
 		child := exec.CommandContext(context.Background(), "sleep", "60")
 		if err := child.Start(); err != nil {
@@ -362,6 +412,119 @@ func (f *fakeACP) tools() {
 	f.chunk("Done")
 	f.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "t5", "status": "failed", "content": []any{textContent("The user denied it.")}})
 	f.chunk(".")
+}
+
+// codexTools makes the tool calls of the "codex-tools" scenario, in codex-acp's shapes, in order:
+// a permission request of an MCP tool names its call by id alone.
+func (f *fakeACP) codexTools() {
+	cwd, _ := os.Getwd()
+	mcp := func(id, server, tool string) {
+		f.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": id, "kind": "execute", "title": "mcp." + server + "." + tool, "status": "in_progress", "rawInput": map[string]any{"server": server, "tool": tool, "arguments": map[string]string{"query": "notes"}}, "_meta": map[string]bool{"is_mcp_tool_call": true}})
+		f.request("session/request_permission", map[string]any{"toolCall": map[string]string{"toolCallId": id, "kind": "execute", "status": "pending"}, "_meta": map[string]bool{"is_mcp_tool_approval": true}, "options": []any{
+			map[string]string{"optionId": "allow_once", "name": "Allow", "kind": "allow_once"},
+			map[string]string{"optionId": "allow_session", "name": "Allow for this session", "kind": "allow_always"},
+			map[string]string{"optionId": "allow_always", "name": "Always allow", "kind": "allow_always"},
+			map[string]string{"optionId": "cancel", "name": "Cancel", "kind": "reject_once"},
+		}})
+		f.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed", "rawOutput": "found"})
+	}
+	f.chunk("Checking. ")
+	mcp("c1", "handful", "recall_memory")
+	mcp("c2", "docs", "search")
+	ls := map[string]any{"sessionUpdate": "tool_call", "toolCallId": "c3", "kind": "execute", "title": "ls", "status": "in_progress", "rawInput": map[string]any{"command": "ls", "cwd": cwd}}
+	f.update(ls)
+	f.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "c3", "_meta": map[string]any{"terminal_output_delta": map[string]string{"data": "notes.txt\n", "terminal_id": "c3"}}})
+	f.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "c3", "status": "completed", "_meta": map[string]any{"terminal_output_delta": map[string]string{"data": "out.txt\n", "terminal_id": "c3"}}})
+	command := map[string]any{"toolCallId": "c4", "kind": "execute", "title": "rm -rf build", "status": "pending", "rawInput": map[string]any{"command": "rm -rf build", "cwd": cwd}}
+	f.update(toolCallUpdate(command))
+	f.request("session/request_permission", map[string]any{"toolCall": command, "options": []any{
+		map[string]string{"optionId": "allow_once", "name": "Yes, proceed", "kind": "allow_once"},
+		map[string]string{"optionId": "accept_execpolicy_amendment", "name": "Yes, and don't ask again for commands that start with `rm -rf build`", "kind": "allow_always"},
+		map[string]string{"optionId": "cancel", "name": "No, and tell Codex what to do differently", "kind": "reject_once"},
+	}})
+	f.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "c4", "status": "failed"})
+	f.chunk("Done.")
+}
+
+// runFakeAppServer is a Codex app-server for tests: it answers initialize, config/read and
+// thread/start with Handful's profile, whose filesystem table is the one in the -c settings of
+// args. It logs its arguments as "app-server args <args>" and each line it gets as "app <- ".
+//
+// Scenarios that change one setting: "codex-never" (approval_policy "never"), "codex-missing"
+// (no deny entry for the first path), "codex-write" (a write entry for "/"), "codex-sandbox"
+// (a workspace-write thread), "codex-network" (network on); "codex-broken" ends at initialize.
+func runFakeAppServer(scenario string, args []string, in io.Reader, out io.Writer) int {
+	log, err := os.OpenFile(os.Getenv("FAKE_ACP_LOG"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	defer log.Close()
+	fmt.Fprintf(log, "app-server args %s\n", strings.Join(args, " "))
+	filesystem := map[string]any{"glob_scan_max_depth": nil}
+	for _, a := range args {
+		table, ok := strings.CutPrefix(a, "permissions.handful.filesystem=")
+		if !ok {
+			continue
+		}
+		for _, m := range regexp.MustCompile(`("(?:[^"\\]|\\.)*")="deny"`).FindAllStringSubmatch(table, -1) {
+			var p string
+			_ = json.Unmarshal([]byte(m[1]), &p)
+			filesystem[p] = "deny"
+		}
+		if scenario == "codex-missing" {
+			first := regexp.MustCompile(`^\{("(?:[^"\\]|\\.)*")`).FindStringSubmatch(table)
+			var p string
+			_ = json.Unmarshal([]byte(first[1]), &p)
+			delete(filesystem, p)
+		}
+	}
+	if scenario == "codex-write" {
+		filesystem["/"] = "write"
+	}
+	approval, sandbox := "on-request", "readOnly"
+	if scenario == "codex-never" {
+		approval = "never"
+	}
+	if scenario == "codex-sandbox" {
+		sandbox = "workspaceWrite"
+	}
+	network := scenario == "codex-network"
+	lines := bufio.NewScanner(in)
+	lines.Buffer(nil, 16<<20)
+	for lines.Scan() {
+		fmt.Fprintf(log, "app <- %s\n", lines.Text())
+		var m fakeMessage
+		if err := json.Unmarshal(lines.Bytes(), &m); err != nil || len(m.ID) == 0 {
+			continue
+		}
+		var result any
+		switch m.Method {
+		case "initialize":
+			if scenario == "codex-broken" {
+				fmt.Fprintln(os.Stderr, "codex: config.toml is broken")
+				return 3
+			}
+			result = map[string]any{"userAgent": "codex/0.180.0"}
+		case "config/read":
+			result = map[string]any{"config": map[string]any{
+				"approval_policy": approval, "approvals_reviewer": "user", "sandbox_mode": nil, "default_permissions": "handful",
+				"permissions": map[string]any{"handful": map[string]any{
+					"description": "Handful bot profile", "extends": ":read-only", "workspace_roots": nil, "filesystem": filesystem,
+					"network": map[string]any{"enabled": network, "proxy_url": nil},
+				}},
+			}}
+		case "thread/start":
+			result = map[string]any{
+				"approvalPolicy": approval, "approvalsReviewer": "user",
+				"sandbox":                 map[string]any{"type": sandbox, "networkAccess": network},
+				"activePermissionProfile": map[string]any{"id": "handful", "extends": ":read-only"},
+			}
+		}
+		data, _ := json.Marshal(map[string]any{"id": m.ID, "result": result})
+		fmt.Fprintf(out, "%s\n", data)
+	}
+	return 0
 }
 
 // search asks for the reads and searches of the "search" scenario, in order. FAKE_ACP_DATA is

@@ -13,9 +13,12 @@ import (
 type acpEngine struct {
 	name    string // as the chat names it
 	program func(Config) string
+	// home is the engine's own folder in the bot's folder, one of handfulSecrets: the engine
+	// keeps its settings and sessions there.
+	home string
 	// args are the program's arguments; skillsRoot is the folder whose .agents/skills holds the
-	// bot's skills.
-	args       func(skillsRoot string) []string
+	// bot's skills, and home the absolute path of the engine's folder.
+	args       func(skillsRoot, home string) []string
 	minVersion string
 	// appendsPrompt reports whether initialize's agentCapabilities let a session setup append
 	// to the engine's system prompt; setupMeta is the setup's _meta that appends text.
@@ -27,7 +30,7 @@ type acpEngine struct {
 	// the effort.
 	modelOption, effortOption string
 	// notFound, signedOut and modeNotPinned are the turn's failure texts: %s is the program,
-	// the engine's own text and the reported mode.
+	// home and the engine's own text, and the reported mode.
 	notFound, signedOut, modeNotPinned string
 	prompt                             enginePrompt
 }
@@ -38,8 +41,11 @@ var acpEngines = map[string]acpEngine{core.EngineAntigravity: antigravity}
 var antigravity = acpEngine{
 	name:    "Antigravity",
 	program: func(c Config) string { return c.AgyPath },
+	home:    "antigravity",
 	// agy finds skills in .agents/skills under the working folder and each added folder.
-	args:       func(skillsRoot string) []string { return []string{"acp", "--add-dir", skillsRoot} },
+	args: func(skillsRoot, home string) []string {
+		return []string{"acp", "--add-dir", skillsRoot, "--gemini-dir", home}
+	},
 	minVersion: "1.5.1",
 	appendsPrompt: func(capabilities json.RawMessage) bool {
 		var c struct {
@@ -60,7 +66,7 @@ var antigravity = acpEngine{
 	modelOption:   "model",
 	effortOption:  "thought_level",
 	notFound:      "Antigravity is not installed: Handful could not find the program '%s'. Install the Antigravity CLI, sign in to it in a terminal, then try again, or switch this bot's engine in its Settings.",
-	signedOut:     "This bot is not signed in to Antigravity. Run agy in a terminal and sign in, then try again. With a Gemini API key, set modelProvider to gemini in ~/.gemini/antigravity-cli/settings.json and set GEMINI_API_KEY in the environment that starts Handful. Antigravity said: %s",
+	signedOut:     "This bot is not signed in to Antigravity. Run agy in a terminal and sign in, then try again. With a Gemini API key, set modelProvider to gemini in %s/antigravity-cli/settings.json and set GEMINI_API_KEY in the environment that starts Handful. Antigravity said: %s",
 	modeNotPinned: "Handful stopped this turn: Antigravity did not start in a mode that asks you before it changes files or uses the network. Antigravity reported mode '%s'.",
 	prompt: enginePrompt{
 		instructionFiles: "Antigravity loads AGENTS.md and GEMINI.md from your working directory and its parent folders; when you work in a repository elsewhere, read its CLAUDE.md and AGENTS.md first.",

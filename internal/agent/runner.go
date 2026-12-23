@@ -718,9 +718,6 @@ func engineReady(bot core.Bot, t core.Turn) error {
 	if t.Source == core.SourceCompact {
 		return fmt.Errorf("/compact is not available for a bot on %s yet", name)
 	}
-	if t.Event {
-		return fmt.Errorf("%s runs on %s, and runs with text and trigger URLs need a bot on Claude Code", bot.Name, name)
-	}
 	return nil
 }
 
@@ -995,14 +992,20 @@ func (r *Runner) prepare(ctx context.Context, bot core.Bot, t core.Turn) (claude
 		Flags:        flags,
 		HelperModel:  r.cfg.HelperModel,
 	}
-	// An ACP engine names its session when the turn starts it.
-	if _, acp := acpEngines[bot.Engine]; !run.Resume && !acp {
-		run.SessionID = uuid.NewString()
-		if err := r.saveSession(ctx, key, run.SessionID); err != nil {
-			return claudeRun{}, delivery{}, err
-		}
+	if err := r.newSession(ctx, key, bot.Engine, &run); err != nil {
+		return claudeRun{}, delivery{}, err
 	}
 	return run, delivered, nil
+}
+
+// newSession gives run a new Claude Code session, and stores it, when run resumes none. An
+// ACP engine names its session when the turn starts it, so run gets none here.
+func (r *Runner) newSession(ctx context.Context, key sessionKey, engine string, run *claudeRun) error {
+	if _, acp := acpEngines[engine]; run.Resume || acp {
+		return nil
+	}
+	run.SessionID = uuid.NewString()
+	return r.saveSession(ctx, key, run.SessionID)
 }
 
 // prepareEventRun builds the claude invocation of event run t: a new Claude session with the

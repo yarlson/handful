@@ -286,9 +286,13 @@ func (f *fakeACP) tools() {
 	f.request("session/request_permission", permissionParams(map[string]any{"toolCallId": "t2", "name": "read_file", "kind": "read", "title": "Read the key", "rawInput": map[string]string{"Path": secret}}))
 	f.request("fs/read_text_file", map[string]any{"path": "notes.txt", "line": 2, "limit": 1})
 	f.request("fs/read_text_file", map[string]any{"path": secret})
+	f.request("terminal/create", map[string]any{"command": "ls"})
 	send := map[string]any{"toolCallId": "t3", "name": "mcp_handful_send_to_user", "kind": "other", "status": "pending", "title": "Run mcp_handful_send_to_user", "rawInput": map[string]string{"toolSummary": "Tell the user"}}
 	f.update(toolCallUpdate(send))
 	f.request("session/request_permission", permissionParams(send))
+	recall := map[string]any{"toolCallId": "t6", "name": "call_mcp_tool", "kind": "execute", "status": "pending", "title": "MCP Tool recall_memory", "rawInput": map[string]any{"ServerName": "handful", "ToolName": "recall_memory", "Arguments": map[string]string{"query": "notes"}}}
+	f.update(toolCallUpdate(recall))
+	f.request("session/request_permission", permissionParams(recall))
 	write := map[string]any{"toolCallId": "t4", "name": "write_file", "kind": "edit", "status": "pending", "title": "Write out.txt", "rawInput": map[string]any{"Path": "out.txt", "Content": "hi\n", "Overwrite": false}, "content": []any{map[string]string{"type": "diff", "path": "out.txt", "newText": "hi\n"}}}
 	f.update(toolCallUpdate(write))
 	f.request("session/request_permission", permissionParams(write))

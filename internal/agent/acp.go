@@ -43,9 +43,10 @@ type acpError struct {
 
 func (e *acpError) Error() string { return e.Message }
 
+// needsSignIn reports whether e is ACP's error -32000: the agent needs a sign-in.
+func (e *acpError) needsSignIn() bool { return e.Code == -32000 }
+
 const (
-	// acpAuthRequired is ACP's error code for an agent that needs a sign-in.
-	acpAuthRequired = -32000
 	// maxACPLine bounds one message from the engine; a tool call's output can be large.
 	maxACPLine = 16 << 20
 )

@@ -25,9 +25,9 @@ const (
 	maxEngineInstructions = 64 << 10
 	// maxEngineRead bounds a file that the engine reads through Handful.
 	maxEngineRead = 8 << 20
-	// handfulToolPrefix starts the name that an ACP engine gives a tool of Handful's MCP server:
-	// "mcp_<server>_<tool>". A connector's name has no "_" and is never mcpServerName.
-	handfulToolPrefix = "mcp_" + mcpServerName + "_"
+	// mcpToolCall is the name of the tool through which agy 1.5.29 and later calls every MCP
+	// tool; its input names the server.
+	mcpToolCall = "call_mcp_tool"
 )
 
 // acpCancelled answers a permission request of a turn that was stopped.
@@ -81,7 +81,7 @@ func (r *Runner) runACPTurn(ctx context.Context, e acpEngine, bot core.Bot, t co
 	if err != nil {
 		return outcome{}, err
 	}
-	p, err := r.startACP(e, cwd, root)
+	p, err := r.startACP(e, bot.ID, cwd, root)
 	if err != nil {
 		return outcome{}, err
 	}
@@ -130,8 +130,8 @@ func (a *acpTurn) run(ctx context.Context, run *claudeRun, servers []acpServer, 
 // failure is the turn's error for err, in words for the user; stderr is the program's output.
 func (a *acpTurn) failure(err error, stderr *limitedBuffer) error {
 	var ae *acpError
-	if errors.As(err, &ae) && ae.Code == acpAuthRequired {
-		return fmt.Errorf(a.e.signedOut, ae.Message)
+	if errors.As(err, &ae) && ae.needsSignIn() {
+		return fmt.Errorf(a.e.signedOut, a.r.engineHome(a.e, a.bot.ID), ae.Message)
 	}
 	if ae != nil {
 		return fmt.Errorf("%s failed: %s", a.e.name, ae.Message)
@@ -236,7 +236,7 @@ func (a *acpTurn) setup(ctx context.Context, run *claudeRun, servers []acpServer
 		params["sessionId"] = run.SessionID
 		err := a.conn.call(ctx, "session/resume", params, &res)
 		var ae *acpError
-		if !errors.As(err, &ae) || ae.Code == acpAuthRequired {
+		if !errors.As(err, &ae) || ae.needsSignIn() {
 			a.session = run.SessionID
 			return res, err
 		}
@@ -299,7 +299,7 @@ func (a *acpTurn) setOption(ctx context.Context, id, value string, options []acp
 	}
 	err := a.conn.call(ctx, "session/set_config_option", map[string]string{"sessionId": a.session, "configId": id, "value": value}, &res)
 	var ae *acpError
-	if errors.As(err, &ae) && ae.Code != acpAuthRequired {
+	if errors.As(err, &ae) && !ae.needsSignIn() {
 		return nil, ae.Message, nil
 	}
 	return res.ConfigOptions, "", err
@@ -433,6 +433,32 @@ type acpToolContent struct {
 	NewText string  `json:"newText"`
 }
 
+// acpMCPCall is the input of a call through mcpToolCall.
+type acpMCPCall struct {
+	ServerName string          `json:"ServerName"`
+	ToolName   string          `json:"ToolName"`
+	Arguments  json.RawMessage `json:"Arguments"`
+}
+
+// mcpCall is the MCP tool that tc calls through mcpToolCall; ok is false for any other call.
+func (tc acpToolCall) mcpCall() (c acpMCPCall, ok bool) {
+	if tc.Name != mcpToolCall {
+		return c, false
+	}
+	err := json.Unmarshal(tc.RawInput, &c)
+	return c, err == nil && c.ServerName != "" && c.ToolName != ""
+}
+
+// handfuls reports whether tc calls a tool of Handful's MCP server.
+func (tc acpToolCall) handfuls() bool {
+	if c, ok := tc.mcpCall(); ok {
+		return c.ServerName == mcpServerName
+	}
+	// An ACP engine names a tool of an MCP server "mcp_<server>_<tool>". A connector's name has no
+	// "_" and is never mcpServerName.
+	return strings.HasPrefix(tc.Name, "mcp_"+mcpServerName+"_")
+}
+
 // update records a session update: the agent's text, and its tool calls as activity rows.
 func (a *acpTurn) update(ctx context.Context, params json.RawMessage) {
 	var p struct {
@@ -474,7 +500,7 @@ func (a *acpTurn) answerChunk(update json.RawMessage) {
 // toolActivity records tool call tc as an activity row, or updates its row. Handful's own tools
 // make their own entries.
 func (a *acpTurn) toolActivity(ctx context.Context, tc acpToolCall) {
-	if strings.HasPrefix(tc.Name, handfulToolPrefix) {
+	if tc.handfuls() {
 		return
 	}
 	body := activityBody{Bot: a.act.botName, Tool: cmp.Or(tc.Name, tc.Title), Summary: activitySummary(tc), Status: activityStatus(tc.Status)}
@@ -566,6 +592,13 @@ func (tc acpToolCall) diff() *acpToolContent {
 // cardForm is tool call tc as Handful's approval card and the reviewer rule know it: a read as
 // Read, a command as Bash, a file change as Edit or Write, and any other call by its own name.
 func cardForm(tc acpToolCall) (string, json.RawMessage) {
+	if c, ok := tc.mcpCall(); ok {
+		// A connector's tool, under the name that the grants of Claude Code bots use.
+		if len(c.Arguments) == 0 {
+			c.Arguments = json.RawMessage("{}")
+		}
+		return "mcp__" + c.ServerName + "__" + c.ToolName, c.Arguments
+	}
 	file := cmp.Or(tc.paths()...)
 	if tc.Kind == "read" || tc.Kind == "search" {
 		return "Read", mustJSON(map[string]string{"file_path": file})
@@ -653,7 +686,7 @@ func (a *acpTurn) permission(ctx context.Context, params json.RawMessage) (any, 
 // unless it names a file of Handful's secrets, which it may not read. Any other call goes to the
 // user's card, under the reviewer rule and the user's grants.
 func (a *acpTurn) permits(ctx context.Context, tc acpToolCall) (bool, error) {
-	if strings.HasPrefix(tc.Name, handfulToolPrefix) {
+	if tc.handfuls() {
 		return true, nil
 	}
 	if tc.Kind == "read" || tc.Kind == "search" {
@@ -751,12 +784,14 @@ func secretPath(dataDir, cwd, file string) bool {
 // matchesSecret reports whether rel, a path relative to the data folder, matches one of
 // handfulSecrets: "dir/**" is dir and all below it, and "*" stays in one folder.
 func matchesSecret(rel string) bool {
+	parts := strings.Split(rel, "/")
 	for _, pattern := range handfulSecrets {
-		dir, all := strings.CutSuffix(pattern, "/**")
-		if all && (rel == dir || strings.HasPrefix(rel, dir+"/")) {
-			return true
+		name := rel
+		if dir, all := strings.CutSuffix(pattern, "/**"); all {
+			pattern = dir
+			name = strings.Join(parts[:min(strings.Count(dir, "/")+1, len(parts))], "/")
 		}
-		if ok, _ := path.Match(pattern, rel); ok {
+		if ok, _ := path.Match(pattern, name); ok {
 			return true
 		}
 	}
@@ -766,7 +801,19 @@ func matchesSecret(rel string) bool {
 // engineFolder is the Handful-owned folder of one turn's engine files: its .agents/skills holds
 // the bot's skills.
 func (r *Runner) engineFolder(botID, turnID string) string {
-	return filepath.Join(filepath.Dir(r.svc.BotConfigDir(botID)), "engine", turnID)
+	return filepath.Join(r.botFolder(botID), "engine", turnID)
+}
+
+// engineHome is the absolute path of engine e's own folder for the bot: one folder per bot, so
+// that a bot's engine never opens another bot's sessions.
+func (r *Runner) engineHome(e acpEngine, botID string) string {
+	return filepath.Join(r.botFolder(botID), e.home)
+}
+
+// botFolder is the absolute path of the bot's folder in the data folder, which goes when the bot
+// does.
+func (r *Runner) botFolder(botID string) string {
+	return absolute(filepath.Dir(r.svc.BotConfigDir(botID)))
 }
 
 func (r *Runner) removeEngineFolder(root string) {
@@ -836,11 +883,16 @@ type acpProcess struct {
 	kill   context.CancelFunc
 }
 
-// startACP starts engine e's program in cwd for one turn. skillsRoot holds the bot's skills.
-func (r *Runner) startACP(e acpEngine, cwd, skillsRoot string) (*acpProcess, error) {
+// startACP starts engine e's program in cwd for one turn of the bot. skillsRoot holds the bot's
+// skills.
+func (r *Runner) startACP(e acpEngine, botID, cwd, skillsRoot string) (*acpProcess, error) {
+	home := r.engineHome(e, botID)
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return nil, fmt.Errorf("create the folder of %s: %w", e.name, err)
+	}
 	program := e.program(r.cfg)
 	ctx, kill := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(ctx, program, e.args(skillsRoot)...)
+	cmd := exec.CommandContext(ctx, program, e.args(skillsRoot, home)...)
 	cmd.Dir = cwd
 	cmd.Env = r.environ()
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

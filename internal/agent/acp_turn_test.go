@@ -181,8 +181,12 @@ func TestABotOnAntigravityRunsItsTurnOverACP(t *testing.T) {
 	if got := h.lastBotText(t, bot.ID); got != "Hello, world." {
 		t.Errorf("answer = %q; want %q", got, "Hello, world.")
 	}
-	if got := h.acpLog(t)[0]; got != "args acp --add-dir "+filepath.Join(h.dir, "bots", bot.ID, "engine", turnIDs(t, h, bot.ID)[0]) {
+	home := filepath.Join(h.dir, "bots", bot.ID, "antigravity")
+	if got := h.acpLog(t)[0]; got != "args acp --add-dir "+filepath.Join(h.dir, "bots", bot.ID, "engine", turnIDs(t, h, bot.ID)[0])+" --gemini-dir "+home {
 		t.Errorf("program arguments: %s", got)
+	}
+	if info, err := os.Stat(home); err != nil || info.Mode().Perm() != 0o700 {
+		t.Errorf("Antigravity's folder %s: %v, %v; want a folder only the user can open", home, info, err)
 	}
 	workspace, err := filepath.EvalSymlinks(h.svc.Workspace(bot.ID))
 	if err != nil {
@@ -391,6 +395,8 @@ func TestAnAntigravityTurnAsksForToolsAndReadsFilesThroughHandful(t *testing.T) 
 		`session/request_permission {"outcome":{"optionId":"deny","outcome":"selected"}}`,
 		`fs/read_text_file {"content":"two\n"}`,
 		`fs/read_text_file {"code":-32603,"message":"Handful does not let bots read ` + secret + `: it holds Handful's secrets."}`,
+		`terminal/create {"code":-32601,"message":"Handful does not handle terminal/create"}`,
+		`session/request_permission {"outcome":{"optionId":"allow","outcome":"selected"}}`,
 		`session/request_permission {"outcome":{"optionId":"allow","outcome":"selected"}}`,
 		`session/request_permission {"outcome":{"optionId":"allow","outcome":"selected"}}`,
 		`session/request_permission {"outcome":{"optionId":"deny","outcome":"selected"}}`,
@@ -435,7 +441,7 @@ func TestAnAntigravityTurnThatCantRunSaysWhy(t *testing.T) {
 		{scenario: "old", want: "<agy> 1.4.9 is too old for Handful. Update it to 1.5.1 or later, then try again."},
 		{scenario: "noappend", want: "<agy> 1.5.23 does not take Handful's instructions for the session. Update it, then try again."},
 		{scenario: "plan", want: "Handful stopped this turn: Antigravity did not start in a mode that asks you before it changes files or uses the network. Antigravity reported mode 'accept-edits'."},
-		{scenario: "signedout", want: "This bot is not signed in to Antigravity. Run agy in a terminal and sign in, then try again. With a Gemini API key, set modelProvider to gemini in ~/.gemini/antigravity-cli/settings.json and set GEMINI_API_KEY in the environment that starts Handful. Antigravity said: Authentication required"},
+		{scenario: "signedout", want: "This bot is not signed in to Antigravity. Run agy in a terminal and sign in, then try again. With a Gemini API key, set modelProvider to gemini in <home>/antigravity-cli/settings.json and set GEMINI_API_KEY in the environment that starts Handful. Antigravity said: Authentication required"},
 		{scenario: "crash", want: "<agy> ended before the turn did: agy: the config file is broken"},
 		{scenario: "reply", program: "handful-test-no-such-agy", want: "Antigravity is not installed: Handful could not find the program 'handful-test-no-such-agy'. Install the Antigravity CLI, sign in to it in a terminal, then try again, or switch this bot's engine in its Settings."},
 	} {
@@ -448,7 +454,7 @@ func TestAnAntigravityTurnThatCantRunSaysWhy(t *testing.T) {
 			bot := h.newAgyBot(t, "Glider", "", "")
 			h.start(t)
 			status, errText := h.agyTurn(t, bot.ID, "hi")
-			want := strings.ReplaceAll(c.want, "<agy>", h.runner.cfg.AgyPath)
+			want := strings.NewReplacer("<agy>", h.runner.cfg.AgyPath, "<home>", filepath.Join(h.dir, "bots", bot.ID, "antigravity")).Replace(c.want)
 			if status != "failed" || errText != want {
 				t.Fatalf("turn = %s %q; want failed %q", status, errText, want)
 			}
@@ -631,7 +637,7 @@ func TestAnAntigravityTurnGetsCopiesOfTheBotsSkills(t *testing.T) {
 	}
 }
 
-// /compact and routine runs with text need Claude Code for now.
+// /compact needs Claude Code for now.
 func TestEngineReadyRefusesWhatAnACPBotCantRunYet(t *testing.T) {
 	t.Parallel()
 	agy := core.Bot{Name: "Glider", Engine: core.EngineAntigravity}
@@ -640,10 +646,9 @@ func TestEngineReadyRefusesWhatAnACPBotCantRunYet(t *testing.T) {
 		turn core.Turn
 		want string
 	}{
-		{bot: core.Bot{Engine: core.EngineClaude}, turn: core.Turn{Source: core.SourceCompact, Event: true}},
+		{bot: core.Bot{Engine: core.EngineClaude}, turn: core.Turn{Source: core.SourceCompact}},
 		{bot: agy, turn: core.Turn{Source: core.SourceUser}},
 		{bot: agy, turn: core.Turn{Source: core.SourceCompact}, want: "/compact is not available for a bot on Antigravity yet"},
-		{bot: agy, turn: core.Turn{Event: true}, want: "Glider runs on Antigravity, and runs with text and trigger URLs need a bot on Claude Code"},
 		{bot: core.Bot{Name: "Coder", Engine: core.EngineCodex}, want: "Coder runs on Codex, which Handful can't run yet; switch its engine to Claude Code in its Settings tab"},
 	} {
 		err := engineReady(c.bot, c.turn)

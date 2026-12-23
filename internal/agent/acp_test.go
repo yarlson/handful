@@ -36,6 +36,10 @@ func TestSecretPathMatchesHandfulsSecretsByPathAndByLink(t *testing.T) {
 		{filepath.Join(data, "connectors.json"), true},
 		{filepath.Join(data, "handful.db-wal"), true},
 		{filepath.Join(data, "backup", "x.db"), true},
+		{filepath.Join(data, "bots", "b2", "antigravity", "antigravity-cli", "conversations", "c1.db"), true},
+		{filepath.Join(data, "bots", "b1", "antigravity"), true},
+		{filepath.Join(data, "bots", "b1", "antigravity-notes"), false},
+		{filepath.Join(data, "bots", "antigravity", "x"), false},
 		{"../../../ui-key", true},
 		{"key-link", true},
 		{"notes.txt", false},
@@ -128,6 +132,9 @@ func TestCardFormMapsToolCallsToHandfulsTools(t *testing.T) {
 		{`{"name":"delete_file","kind":"delete","locations":[{"path":"d.txt"}]}`, "Write", `{"content":"","file_path":"d.txt"}`},
 		{`{"name":"move_file","kind":"move","rawInput":{"SourcePath":"e.txt"}}`, "Write", `{"content":"","file_path":"e.txt"}`},
 		{`{"name":"browse","kind":"fetch","rawInput":{"Url":"https://x"}}`, "browse", `{"Url":"https://x"}`},
+		{`{"name":"call_mcp_tool","kind":"execute","title":"MCP Tool search","rawInput":{"ServerName":"docs","ToolName":"search","Arguments":{"q":"x"}}}`, "mcp__docs__search", `{"q":"x"}`},
+		{`{"name":"call_mcp_tool","kind":"execute","title":"MCP Tool list","rawInput":{"ServerName":"docs","ToolName":"list"}}`, "mcp__docs__list", `{}`},
+		{`{"name":"call_mcp_tool","kind":"execute","title":"MCP Tool ?","rawInput":{"ServerName":"docs"}}`, "Bash", `{"command":"MCP Tool ?","description":""}`},
 	} {
 		tool, input := cardForm(toolCall(t, c.call))
 		if tool != c.tool || string(input) != c.input {
@@ -262,7 +269,7 @@ func TestACPCallWaitsForItsOwnResponse(t *testing.T) {
 		t.Errorf("handled = %q", handled)
 	}
 	var ae *acpError
-	if err := conn.call(context.Background(), "session/new", map[string]any{}, &res); !errors.As(err, &ae) || ae.Code != acpAuthRequired || ae.Message != "sign in" {
+	if err := conn.call(context.Background(), "session/new", map[string]any{}, &res); !errors.As(err, &ae) || !ae.needsSignIn() || ae.Message != "sign in" {
 		t.Fatalf("call = %v; want the engine's error", err)
 	}
 }
@@ -299,5 +306,27 @@ func TestACPCallEndsWithItsContext(t *testing.T) {
 	cancel(cause)
 	if err := conn.call(ctx, "initialize", nil, &struct{}{}); !errors.Is(err, cause) {
 		t.Fatalf("cancelled call = %v; want %v", err, cause)
+	}
+}
+
+// agy names a tool of Handful's MCP server mcp_handful_<tool>, or from 1.5.29 on calls it through
+// call_mcp_tool with the server's name in the input.
+func TestHandfulsToolsAreKnownInBothForms(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, input string
+		want        bool
+	}{
+		{"mcp_handful_send_to_user", `{}`, true},
+		{"call_mcp_tool", `{"ServerName":"handful","ToolName":"send_to_user"}`, true},
+		{"call_mcp_tool", `{"ServerName":"docs","ToolName":"search"}`, false},
+		{"call_mcp_tool", `{"ServerName":"handful"}`, false},
+		{"call_mcp_tool", `not json`, false},
+		{"mcp_docs_search", `{}`, false},
+		{"run_command", `{"ServerName":"handful"}`, false},
+	} {
+		if got := (acpToolCall{Name: c.name, RawInput: json.RawMessage(c.input)}).handfuls(); got != c.want {
+			t.Errorf("handfuls(%s %s) = %v; want %v", c.name, c.input, got, c.want)
+		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -302,5 +303,35 @@ func TestAnAntigravityTurnPlansNoIdleCompaction(t *testing.T) {
 	}
 	if p := h.plan(sessionKey{botID: bot.ID}); p != nil {
 		t.Errorf("idle compaction planned: %+v", p)
+	}
+}
+
+// Handful ends an ACP engine's process with the turn, and each engine names MCP tools its own way,
+// so the prompt promises no wake-up and names no Claude Code tool.
+func TestThePromptOfAnACPBotNamesNoClaudeCodeTool(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 23, 8, 0, 0, 0, time.UTC)
+	const (
+		wait  = "- Run a long command (a build, a test suite) so that you wait for its result in the same turn. Everything you started ends with the turn: a command, a helper or a timer that still runs then is stopped, and nothing wakes you. For work that must run later, create a routine with update_routine.\n"
+		tools = "\nTools named mcp__yargpt__… or mcp__handful__… in older notes and in skills are the tools of your MCP server \"handful\".\n"
+	)
+	for engine := range acpEngines {
+		got := systemPrompt(promptContext{Bot: core.Bot{ID: "a", Name: "Ana", Engine: engine}, Now: now})
+		for _, want := range []string{wait, tools} {
+			if !strings.Contains(got, want) {
+				t.Errorf("the prompt of a bot on %s lacks %q", engine, want)
+			}
+		}
+		for _, claude := range []string{"run_in_background", "with Monitor", "you are woken", "are now mcp__handful__"} {
+			if strings.Contains(got, claude) {
+				t.Errorf("the prompt of a bot on %s holds %q", engine, claude)
+			}
+		}
+	}
+	got := systemPrompt(promptContext{Bot: core.Bot{ID: "a", Name: "Ana", Engine: core.EngineClaude}, Now: now})
+	for _, want := range []string{"\nTools named mcp__yargpt__… in older notes are now mcp__handful__….\n", "\n- Run a long command (a build, a test suite, a dev server) with Bash run_in_background, and watch"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the prompt of a bot on Claude Code lacks %q", want)
+		}
 	}
 }

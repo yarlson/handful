@@ -80,6 +80,8 @@ var antigravity = acpEngine{
 	prompt: enginePrompt{
 		instructionFiles: "Antigravity loads AGENTS.md and GEMINI.md from your working directory and its parent folders; when you work in a repository elsewhere, read its CLAUDE.md and AGENTS.md first.",
 		standing:         "Your standing instructions (your profile description) are the file %s, which Handful gives you in every turn. When it is empty or missing, learn what the user wants and save them with update_profile.",
+		renamedTools:     acpRenamedTools,
+		longCommands:     acpLongCommands,
 	},
 }
 

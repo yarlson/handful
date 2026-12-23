@@ -2645,8 +2645,8 @@ func (q *Queries) ListAllOpenQuestionEntries(ctx context.Context) ([]Entry, erro
 }
 
 const listAllRoomMembers = `-- name: ListAllRoomMembers :many
-SELECT rm.room_id, rm.bot_id, b.name, b.model, b.effort
-FROM room_members rm JOIN bots b ON b.id = rm.bot_id
+SELECT rm.room_id, rm.bot_id, b.name, b.model, b.effort, CAST(COALESCE(e.engine, 'claude') AS TEXT) AS engine
+FROM room_members rm JOIN bots b ON b.id = rm.bot_id LEFT JOIN bot_engines e ON e.bot_id = b.id
 ORDER BY b.position, b.created_at, b.rowid
 `
 
@@ -2656,6 +2656,7 @@ type ListAllRoomMembersRow struct {
 	Name   string `json:"name"`
 	Model  string `json:"model"`
 	Effort string `json:"effort"`
+	Engine string `json:"engine"`
 }
 
 func (q *Queries) ListAllRoomMembers(ctx context.Context) ([]ListAllRoomMembersRow, error) {
@@ -2673,6 +2674,7 @@ func (q *Queries) ListAllRoomMembers(ctx context.Context) ([]ListAllRoomMembersR
 			&i.Name,
 			&i.Model,
 			&i.Effort,
+			&i.Engine,
 		); err != nil {
 			return nil, err
 		}
@@ -4565,8 +4567,9 @@ func (q *Queries) ListReviewsBy(ctx context.Context, arg ListReviewsByParams) ([
 }
 
 const listRoomMembers = `-- name: ListRoomMembers :many
-SELECT rm.room_id, rm.bot_id, rm.claude_session_id, rm.last_seen_seq, b.name, b.model, b.effort
-FROM room_members rm JOIN bots b ON b.id = rm.bot_id
+SELECT rm.room_id, rm.bot_id, rm.claude_session_id, rm.last_seen_seq, b.name, b.model, b.effort,
+  CAST(COALESCE(e.engine, 'claude') AS TEXT) AS engine
+FROM room_members rm JOIN bots b ON b.id = rm.bot_id LEFT JOIN bot_engines e ON e.bot_id = b.id
 WHERE rm.room_id = ?
 ORDER BY b.position, b.created_at, b.rowid
 `
@@ -4579,6 +4582,7 @@ type ListRoomMembersRow struct {
 	Name            string `json:"name"`
 	Model           string `json:"model"`
 	Effort          string `json:"effort"`
+	Engine          string `json:"engine"`
 }
 
 func (q *Queries) ListRoomMembers(ctx context.Context, roomID string) ([]ListRoomMembersRow, error) {
@@ -4598,6 +4602,7 @@ func (q *Queries) ListRoomMembers(ctx context.Context, roomID string) ([]ListRoo
 			&i.Name,
 			&i.Model,
 			&i.Effort,
+			&i.Engine,
 		); err != nil {
 			return nil, err
 		}
@@ -6321,18 +6326,22 @@ func (q *Queries) SetTurnUsage(ctx context.Context, arg SetTurnUsageParams) erro
 }
 
 const spendByBot = `-- name: SpendByBot :many
-SELECT bot_id, CAST(SUM(cost_usd) AS REAL) AS cost_usd, CAST(SUM(helpers) AS INTEGER) AS helpers
-FROM turn_spend WHERE recorded_at >= ?1
-GROUP BY bot_id ORDER BY 2 DESC, bot_id
+SELECT s.bot_id, CAST(SUM(s.cost_usd) AS REAL) AS cost_usd, CAST(SUM(s.helpers) AS INTEGER) AS helpers,
+  CAST(COALESCE(SUM((SELECT SUM(m.input_tokens + m.output_tokens + m.cache_read_tokens + m.cache_write_tokens)
+    FROM turn_model_spend m WHERE m.turn_id = s.turn_id)), 0) AS INTEGER) AS tokens
+FROM turn_spend s WHERE s.recorded_at >= ?1
+GROUP BY s.bot_id ORDER BY 2 DESC, 4 DESC, s.bot_id
 `
 
 type SpendByBotRow struct {
 	BotID   string  `json:"bot_id"`
 	CostUsd float64 `json:"cost_usd"`
 	Helpers int64   `json:"helpers"`
+	Tokens  int64   `json:"tokens"`
 }
 
-// Each bot's cost and helpers in the turns recorded from since (ms), the largest cost first.
+// Each bot's cost, helpers and tokens in the turns recorded from since (ms), the largest cost
+// first, and the most tokens first among equal costs.
 func (q *Queries) SpendByBot(ctx context.Context, since int64) ([]SpendByBotRow, error) {
 	rows, err := q.db.QueryContext(ctx, spendByBot, since)
 	if err != nil {
@@ -6342,7 +6351,12 @@ func (q *Queries) SpendByBot(ctx context.Context, since int64) ([]SpendByBotRow,
 	var items []SpendByBotRow
 	for rows.Next() {
 		var i SpendByBotRow
-		if err := rows.Scan(&i.BotID, &i.CostUsd, &i.Helpers); err != nil {
+		if err := rows.Scan(
+			&i.BotID,
+			&i.CostUsd,
+			&i.Helpers,
+			&i.Tokens,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

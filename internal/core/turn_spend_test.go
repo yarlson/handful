@@ -63,7 +63,7 @@ func TestSpendSinceSumsEachBotsTurnsInThePeriod(t *testing.T) {
 		t.Helper()
 		sp := TurnSpend{Models: map[string]ModelSpend{}, Helpers: helpers}
 		for _, m := range models {
-			sp.Models[m] = ModelSpend{InputTokens: 1, CostUSD: cost / float64(len(models))}
+			sp.Models[m] = ModelSpend{InputTokens: 1, OutputTokens: 2, CacheReadTokens: 3, CacheWriteTokens: 4, CostUSD: cost / float64(len(models))}
 		}
 		if err := svc.RecordTurnSpend(ctx, bot.ID, turnID, sp); err != nil {
 			t.Fatal(err)
@@ -83,16 +83,48 @@ func TestSpendSinceSumsEachBotsTurnsInThePeriod(t *testing.T) {
 	record(ana, first, 0.25, 2, "opus")
 
 	got, err := svc.SpendSince(ctx, time.Hour)
-	want := []BotSpend{{BotID: bo.ID, CostUSD: 2, Helpers: 1}, {BotID: ana.ID, CostUSD: 0.75, Helpers: 2}}
+	want := []BotSpend{{BotID: bo.ID, CostUSD: 2, Helpers: 1, Tokens: 10}, {BotID: ana.ID, CostUSD: 0.75, Helpers: 2, Tokens: 20}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("spend of the last hour = %+v, %v; want %+v", got, err, want)
 	}
 	got, err = svc.SpendSince(ctx, 3*time.Hour)
-	want = []BotSpend{{BotID: ana.ID, CostUSD: 8.75, Helpers: 6}, {BotID: bo.ID, CostUSD: 2, Helpers: 1}}
+	want = []BotSpend{{BotID: ana.ID, CostUSD: 8.75, Helpers: 6, Tokens: 30}, {BotID: bo.ID, CostUSD: 2, Helpers: 1, Tokens: 10}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("spend of the last 3 hours = %+v, %v; want %+v", got, err, want)
 	}
 	if err := svc.sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM turn_model_spend WHERE turn_id = ?`, first).Scan(&models); err != nil || models != 1 {
 		t.Fatalf("models of the turn recorded again = %d, %v; want only the second record's 1", models, err)
+	}
+}
+
+// Bots whose engine reports no cost come after those with one, the most tokens first.
+func TestSpendSinceSortsBotsWithoutACostByTheirTokens(t *testing.T) {
+	t.Parallel()
+	svc := newTestService(t)
+	ctx := context.Background()
+	ids := map[string]string{}
+	for _, c := range []struct {
+		name   string
+		tokens int64
+		cost   float64
+	}{{"Few", 5, 0}, {"Many", 900, 0}, {"Paid", 1, 0.01}} {
+		bot, err := svc.CreateBot(ctx, c.name, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[c.name] = bot.ID
+		tr, err := svc.StartTaskTurn(ctx, bot.ID, "", "[task]", 0, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sp := TurnSpend{Models: map[string]ModelSpend{"m": {OutputTokens: c.tokens, CostUSD: c.cost}}}
+		if err := svc.RecordTurnSpend(ctx, bot.ID, tr.ID, sp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := svc.SpendSince(ctx, time.Hour)
+	want := []BotSpend{{BotID: ids["Paid"], CostUSD: 0.01, Tokens: 1}, {BotID: ids["Many"], Tokens: 900}, {BotID: ids["Few"], Tokens: 5}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("spend = %+v, %v; want %+v", got, err, want)
 	}
 }

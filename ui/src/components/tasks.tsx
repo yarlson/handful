@@ -1034,7 +1034,7 @@ export function InboxScreen({
     lead: leadName(team),
     minutes: team.team?.decisionMinutes ?? 30,
     planned: data.plan?.length ?? 0,
-    stop: clockStop(usageLimit, draining, data.goal),
+    stop: clockStop(team, usageLimit, draining, data.goal),
     loadedAt: board.data.at,
     names: {
       team: (id) => data.teams[id] ?? teams.find((t) => t.id === id)?.name ?? "a deleted team",

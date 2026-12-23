@@ -46,7 +46,7 @@ func TestTheTurnSpendMigrationStartsEmptyAndRunsAgain(t *testing.T) {
 	if _, err := conn.ExecContext(ctx, string(script)); err != nil {
 		t.Fatalf("run the migration again: %v", err)
 	}
-	want := []SpendByBotRow{{BotID: "ana", CostUsd: 0.5, Helpers: 1}}
+	want := []SpendByBotRow{{BotID: "ana", CostUsd: 0.5, Helpers: 1, Tokens: 55181}}
 	if rows, err := q.SpendByBot(ctx, 0); err != nil || !reflect.DeepEqual(rows, want) {
 		t.Fatalf("spend after a second run = %+v, %v; want %+v", rows, err, want)
 	}

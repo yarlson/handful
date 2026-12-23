@@ -22,7 +22,7 @@ const (
 	SourceTeam       = "team"        // the default of the team of the turn
 	SourceGlobal     = "global"      // the -model / -effort flag or config.json
 	SourceEnv        = "env"         // the environment of handful, with nothing set in Handful
-	SourceClaudeCode = "claude-code" // nothing set: Claude Code's own default
+	SourceClaudeCode = "claude-code" // nothing set: the own default of Claude Code, or of the bot's other engine
 )
 
 // Where a global value comes from, in Defaults.
@@ -103,7 +103,7 @@ func NormalizeEffort(s string) (string, error) {
 	return "", invalid("Effort must be one of %s.", strings.Join(EffortLevels, ", "))
 }
 
-// Defaults are the global model and effort of every bot, from the flags, the
+// Defaults are the global model and effort of every Claude Code bot, from the flags, the
 // config file and the environment of handful.
 type Defaults struct {
 	Model        string   `json:"model"`
@@ -153,8 +153,12 @@ type Effective struct {
 // the bot's setting, else the default of team (the team of a turn in a team;
 // nil otherwise), else the global value, else the environment or Claude
 // Code's default. Only values from the bot, the team or the global settings
-// are passed to Claude Code as flags.
+// are passed to Claude Code as flags. The defaults name Claude models, so a bot
+// on another engine has only its own values.
 func Resolve(bot Bot, team *Team, d Defaults) Effective {
+	if !OnClaudeCode(bot.Engine) {
+		team, d = nil, Defaults{}
+	}
 	var teamModel, teamEffort string
 	if team != nil {
 		teamModel, teamEffort = team.DefaultModel, team.DefaultEffort

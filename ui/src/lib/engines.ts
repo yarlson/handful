@@ -1,9 +1,19 @@
-// The Engine select of a bot: its options and the hints for engines whose program the
-// server does not find.
+// The engines a bot can run on: their names, the options of the Engine select and the hints for
+// engines whose program the server does not find.
 
 import type { Engine, Engines } from "./api"
 
 const NAMES: Record<Engine, string> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" }
+
+// engineName names a bot's engine; a bot without one runs on Claude Code.
+export function engineName(engine: Engine | undefined): string {
+  return NAMES[engine ?? "claude"]
+}
+
+// onClaudeCode tells whether a bot runs on Claude Code, as every bot without an engine does.
+export function onClaudeCode(engine: Engine | undefined): boolean {
+  return !engine || engine === "claude"
+}
 
 const HINTS: Record<keyof Engines, string> = {
   codex: "To use Codex, install the Codex CLI and its ACP adapter and sign in with codex login. Then reopen this tab.",
@@ -33,5 +43,5 @@ export function engineHints(programs: Engines | null): string[] {
 // eventRunsOff is the name of a bot's engine when its routines take no runs with text and no
 // trigger URLs: every engine but Claude Code.
 export function eventRunsOff(engine: Engine | undefined): string | undefined {
-  return engine && engine !== "claude" ? NAMES[engine] : undefined
+  return onClaudeCode(engine) ? undefined : engineName(engine)
 }

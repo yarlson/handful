@@ -111,3 +111,12 @@ test("a bot in the @ menu carries its id and shows in its colour; @here shows a 
   assert.include(iconClass(here), "text-muted-foreground")
   assert.equal((here.match(/<circle /g) ?? []).length, 3)
 })
+
+test("the / menu offers /compact unless the bot's engine doesn't list it", () => {
+  const menu = (noCompact?: boolean) =>
+    suggestionsFor({ start: 0, query: "", mode: "slash", atStart: true }, [], [], false, false, noCompact).map(
+      (s) => s.token,
+    )
+  assert.deepEqual(menu(), ["/clear", "/compact"])
+  assert.deepEqual(menu(true), ["/clear"])
+})

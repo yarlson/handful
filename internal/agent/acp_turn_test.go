@@ -251,7 +251,7 @@ func TestABotOnAntigravityRunsItsTurnOverACP(t *testing.T) {
 		t.Fatalf("stored session = %q, %v; want s-new", stored.ClaudeSessionID, err)
 	}
 	_, models := storedSpend(t, h, bot.ID)
-	want := map[string]core.ModelSpend{"gemini-4-neon": {InputTokens: 1200, OutputTokens: 100, CacheReadTokens: 300, CacheWriteTokens: 40}}
+	want := map[string]core.ModelSpend{"gemini-4-neon": {InputTokens: 1200, OutputTokens: 80, CacheReadTokens: 300, CacheWriteTokens: 40}}
 	if !reflect.DeepEqual(models, want) {
 		t.Errorf("stored spend = %+v; want %+v", models, want)
 	}
@@ -737,23 +737,18 @@ func TestAnAntigravityTurnGetsCopiesOfTheBotsSkills(t *testing.T) {
 	}
 }
 
-// /compact needs Claude Code for now.
-func TestEngineReadyRefusesWhatAnACPBotCantRunYet(t *testing.T) {
+func TestEngineReadyRefusesAnEngineThatHandfulCantRunYet(t *testing.T) {
 	t.Parallel()
-	agy := core.Bot{Name: "Glider", Engine: core.EngineAntigravity}
 	for _, c := range []struct {
 		bot  core.Bot
-		turn core.Turn
 		want string
 	}{
-		{bot: core.Bot{Engine: core.EngineClaude}, turn: core.Turn{Source: core.SourceCompact}},
-		{bot: agy, turn: core.Turn{Source: core.SourceUser}},
-		{bot: agy, turn: core.Turn{Source: core.SourceCompact}, want: "/compact is not available for a bot on Antigravity yet"},
+		{bot: core.Bot{Engine: core.EngineClaude}},
+		{bot: core.Bot{Engine: core.EngineAntigravity}},
 		{bot: core.Bot{Name: "Coder", Engine: core.EngineCodex}, want: "Coder runs on Codex, which Handful can't run yet; switch its engine to Claude Code in its Settings tab"},
 	} {
-		err := engineReady(c.bot, c.turn)
-		if got := errorText(err); got != c.want {
-			t.Errorf("engineReady(%s, %+v) = %q; want %q", c.bot.Engine, c.turn, got, c.want)
+		if got := errorText(engineReady(c.bot)); got != c.want {
+			t.Errorf("engineReady(%s) = %q; want %q", c.bot.Engine, got, c.want)
 		}
 	}
 }

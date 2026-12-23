@@ -15,6 +15,7 @@ import {
   PERIODS,
   resetLine,
   shownWindows,
+  tokensText,
   usedLine,
   windowPercent,
   windowTitle,
@@ -61,7 +62,8 @@ export function UsageSection({ windows, bots, aliases }: { windows: PlanWindow[]
         <SpendList shares={botShares(spend.data)} bots={bots} aliases={aliases} />
       )}
       <p className="text-muted-foreground mt-4 text-xs">
-        Shares use Claude Code's cost estimate at list price. It is not a bill and not the plan limit.
+        Shares use Claude Code's cost estimate at list price. It is not a bill and not the plan limit. Bots on Codex and
+        Antigravity show a cost share only when their engine reports a cost; otherwise they show tokens.
       </p>
     </>
   )
@@ -107,7 +109,8 @@ export function PlanWindowBars({ windows, zone = {} }: { windows: PlanWindow[]; 
 }
 
 // SpendList has a row for each bot with a turn in the period: its share, its name, which opens
-// its Settings, its model and effort, and its helper runs.
+// its Settings, its model and effort, and its helper runs. A bot with no reported cost has its
+// tokens in place of the share and the helper runs.
 export function SpendList({ shares, bots, aliases }: { shares: BotShare[]; bots: Bot[]; aliases: string[] }) {
   if (shares.length === 0) return <p className="text-muted-foreground mt-3 text-sm">No bot turns in this period.</p>
   return (
@@ -116,7 +119,9 @@ export function SpendList({ shares, bots, aliases }: { shares: BotShare[]; bots:
         const bot = bots.find((b) => b.id === s.botId)
         return (
           <li key={s.botId} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-3 py-2">
-            <span className="w-10 shrink-0 text-right font-medium tabular-nums">{s.percent}%</span>
+            <span className="w-10 shrink-0 text-right font-medium tabular-nums">
+              {s.percent === null ? "—" : `${s.percent}%`}
+            </span>
             {bot ? (
               <a
                 href={chatUrl({ chat: bot.id, tab: "settings" })}
@@ -129,7 +134,9 @@ export function SpendList({ shares, bots, aliases }: { shares: BotShare[]; bots:
               <span className="text-muted-foreground">A deleted bot</span>
             )}
             {bot?.effective && <span className="text-muted-foreground">{chipText(bot.effective, aliases)}</span>}
-            <span className="text-muted-foreground ml-auto tabular-nums">{helperRunsText(s.helpers)}</span>
+            <span className="text-muted-foreground ml-auto tabular-nums">
+              {s.percent === null ? tokensText(s.tokens) : helperRunsText(s.helpers)}
+            </span>
           </li>
         )
       })}

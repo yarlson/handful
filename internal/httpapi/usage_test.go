@@ -108,8 +108,8 @@ func TestTheSpendRouteGivesEachBotsSpendInThePeriod(t *testing.T) {
 		t.Fatal(err)
 	}
 	for period, want := range map[string]string{
-		"24h": `[{"botId":"` + ana.ID + `","costUsd":0.25,"helpers":1}]` + "\n",
-		"7d":  `[{"botId":"` + ana.ID + `","costUsd":2.25,"helpers":4}]` + "\n",
+		"24h": `[{"botId":"` + ana.ID + `","costUsd":0.25,"helpers":1,"tokens":0}]` + "\n",
+		"7d":  `[{"botId":"` + ana.ID + `","costUsd":2.25,"helpers":4,"tokens":0}]` + "\n",
 	} {
 		if rec := do(h, "GET", "/api/spend?period="+period, "", nil); rec.Code != http.StatusOK || rec.Body.String() != want {
 			t.Errorf("spend of %s = %d %s; want %s", period, rec.Code, rec.Body, want)

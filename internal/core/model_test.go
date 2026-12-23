@@ -152,6 +152,9 @@ func TestResolveTakesBotThenTeamThenGlobalForModelAndEffortApart(t *testing.T) {
 		{"own model over environment", Bot{Model: "opus"}, nil, envOnly, Effective{Model: "opus", ModelSource: SourceBot, Effort: "low", EffortSource: SourceEnv}},
 		{"team over environment", Bot{}, team, envOnly, Effective{Model: "opus", ModelSource: SourceTeam, Effort: "medium", EffortSource: SourceTeam}},
 		{"nothing anywhere", Bot{}, nil, none, Effective{ModelSource: SourceClaudeCode, EffortSource: SourceClaudeCode}},
+		{"Codex bot takes no Claude default", Bot{Engine: EngineCodex}, team, global, Effective{ModelSource: SourceClaudeCode, EffortSource: SourceClaudeCode}},
+		{"Antigravity bot's own values", Bot{Engine: EngineAntigravity, Model: "gemini-4-carbon", Effort: "low"}, team, envOnly, Effective{Model: "gemini-4-carbon", ModelSource: SourceBot, Effort: "low", EffortSource: SourceBot}},
+		{"Claude Code bot by name", Bot{Engine: EngineClaude}, team, global, Effective{Model: "opus", ModelSource: SourceTeam, Effort: "medium", EffortSource: SourceTeam}},
 		{"zero defaults", Bot{}, &Team{}, Defaults{}, Effective{ModelSource: SourceClaudeCode, EffortSource: SourceClaudeCode}},
 	}
 	for _, c := range cases {

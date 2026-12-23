@@ -84,15 +84,17 @@ func (s *Service) RecordTurnSpend(ctx context.Context, botID, turnID string, sp 
 	return nil
 }
 
-// BotSpend is what a bot's turns cost in a period, and the helpers they started.
+// BotSpend is what a bot's turns cost in a period, the helpers they started and the tokens they
+// used. A bot whose engine reports no cost has only tokens.
 type BotSpend struct {
 	BotID   string  `json:"botId"`
 	CostUSD float64 `json:"costUsd"`
 	Helpers int64   `json:"helpers"`
+	Tokens  int64   `json:"tokens"`
 }
 
 // SpendSince returns the spend of each bot with a turn recorded in the last period, the
-// largest cost first.
+// largest cost first, then the most tokens.
 func (s *Service) SpendSince(ctx context.Context, period time.Duration) ([]BotSpend, error) {
 	rows, err := s.q.SpendByBot(ctx, s.nowMs()-period.Milliseconds())
 	if err != nil {
@@ -100,7 +102,7 @@ func (s *Service) SpendSince(ctx context.Context, period time.Duration) ([]BotSp
 	}
 	spend := make([]BotSpend, len(rows))
 	for i, r := range rows {
-		spend[i] = BotSpend{BotID: r.BotID, CostUSD: r.CostUsd, Helpers: r.Helpers}
+		spend[i] = BotSpend{BotID: r.BotID, CostUSD: r.CostUsd, Helpers: r.Helpers, Tokens: r.Tokens}
 	}
 	return spend, nil
 }

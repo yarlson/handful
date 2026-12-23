@@ -1,6 +1,8 @@
 // A team's tasks: how the UI words their states, the lead's decision clock and what needs
 // the user. The server decides every state; this file only names and arranges them.
 
+import type { Engine } from "./api"
+import { onClaudeCode } from "./engines"
 import { eventLabel } from "./questions"
 
 // MAX_ROUNDS is how often a lead may ask a task's sender, and how often a task may be passed
@@ -60,15 +62,17 @@ export function fromUser(g: TaskLike): boolean {
 // ClockStop is why a lead can't decide right now, so its decision clock stands.
 export type ClockStop = "usage limit" | "server restart" | "team stopped" | null
 
-// clockStop says why the decision clocks of a team stand: the runner waits for a usage limit,
-// the server drains, or the team's Now task is paused, which only the user's Stop does. A team
-// at its daily budget doesn't stop the clock: decisions still run then.
+// clockStop says why the decision clocks of a team stand: the Claude usage limit holds a lead on
+// Claude Code, the server drains, or the team's Now task is paused, which only the user's Stop
+// does. A team at its daily budget doesn't stop the clock: decisions still run then.
 export function clockStop(
+  team: TeamLike,
   usageLimit: boolean,
   draining: boolean,
   now: { state: string } | null | undefined,
 ): ClockStop {
-  if (usageLimit) return "usage limit"
+  const lead = team.members?.find((m) => m.id === team.team?.leadId)
+  if (usageLimit && onClaudeCode(lead?.engine)) return "usage limit"
   if (draining) return "server restart"
   if (now?.state === "paused") return "team stopped"
   return null
@@ -283,7 +287,7 @@ export function tasksKey(
     .join(",")
 }
 
-type TeamLike = { members?: { id: string; name: string }[]; team?: { leadId: string } }
+type TeamLike = { members?: { id: string; name: string; engine?: Engine }[]; team?: { leadId: string } }
 
 // memberName names a member of a team, or says the member left.
 export function memberName(team: TeamLike, id: string): string {

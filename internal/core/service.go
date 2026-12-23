@@ -393,7 +393,7 @@ func (s *Service) ListBots(ctx context.Context) ([]Bot, error) {
 	}
 	byRoom := map[string][]Member{}
 	for _, m := range members {
-		byRoom[m.RoomID] = append(byRoom[m.RoomID], Member{ID: m.BotID, Name: m.Name, Model: m.Model, Effort: m.Effort})
+		byRoom[m.RoomID] = append(byRoom[m.RoomID], Member{ID: m.BotID, Name: m.Name, Model: m.Model, Effort: m.Effort, Engine: m.Engine})
 	}
 	attention, open, err := s.attention(ctx)
 	if err != nil {
@@ -1131,6 +1131,9 @@ const (
 func (s *Service) PublishRestart(state string) {
 	s.hub.Publish(Event{Type: "restart", State: state})
 }
+
+// PublishBots tells the UI that something it shows of the bots changed.
+func (s *Service) PublishBots() { s.hub.Publish(Event{Type: "bots"}) }
 
 // PublishPause sends when new turns start again after a usage limit; the
 // zero time means that the pause ended.

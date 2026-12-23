@@ -187,6 +187,22 @@ func TestTheDecisionClockStandsWhileTheLeadCannotAct(t *testing.T) {
 	c.wantNeeds(t, "after the ask")
 }
 
+// A Claude usage limit holds no lead on another engine, so its clock goes on.
+func TestAUsageLimitStopsOnlyTheClockOfALeadOnClaudeCode(t *testing.T) {
+	c := newClockFixture(t)
+	codex := EngineCodex
+	if _, err := c.svc.UpdateBotSettings(context.Background(), c.bo.ID, BotPatch{Engine: &codex}); err != nil {
+		t.Fatal(err)
+	}
+	g := c.handOver(t, c.docsLead, c.docs, c.team, "Review it.")
+	finishQueued(t, c.svc)
+	c.tick(t, 0, LeadState{Paused: true})
+	c.ticks(t, 10*time.Minute, LeadState{Paused: true})
+	if got := c.goalNow(t, g.ID).DecisionMs; got != (10 * time.Minute).Milliseconds() {
+		t.Fatalf("counted = %d; want 10 min", got)
+	}
+}
+
 func TestEveryInboxCountsItsOwnDecisionTime(t *testing.T) {
 	c := newClockFixture(t)
 	first := c.handOver(t, c.lead, c.team, c.docs, "Guide.")

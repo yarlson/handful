@@ -34,7 +34,9 @@ func TestMain(m *testing.M) {
 // session/cancel; "mute" never answers a prompt; "crash" ends at initialize; "old" reports
 // version 1.4.9; "noversion" reports none; "noappend" can't append to its system prompt; "plan" starts in another mode;
 // "signedout" refuses a session; "swap" runs gemini-4-neon whatever model is set; "unlisted"
-// lists no values for its options.
+// lists no values for its options; "compact" lists the commands compact and deploy, and runs
+// /compact; "commands" lists deploy only; "quota" fails each prompt with a quota error; "cost"
+// reports a session cost of $0.50 more after each prompt.
 type fakeACP struct {
 	scenario string
 	args     []string
@@ -45,6 +47,7 @@ type fakeACP struct {
 	session  string
 	model    string
 	effort   string
+	cost     float64
 }
 
 type fakeMessage struct {
@@ -161,6 +164,7 @@ func (f *fakeACP) serve(m fakeMessage) int {
 		f.session = "s-new"
 		f.logSkills()
 		f.respond(m.ID, f.setup())
+		f.listCommands()
 	case "session/resume":
 		if p.SessionID == "s-gone" {
 			f.fail(m.ID, -32002, "Session s-gone not found")
@@ -169,10 +173,14 @@ func (f *fakeACP) serve(m fakeMessage) int {
 		f.session = p.SessionID
 		f.logSkills()
 		f.respond(m.ID, f.setup())
+		f.listCommands()
+		if f.scenario == "cost" {
+			f.reportCost(0.5, "USD")
+		}
 	case "session/set_config_option":
 		f.setOption(m.ID, p.ConfigID, p.Value)
 	case "session/prompt":
-		f.prompt(m.ID)
+		f.prompt(m)
 	default:
 		f.fail(m.ID, -32601, "unknown method "+m.Method)
 	}
@@ -254,8 +262,38 @@ func (f *fakeACP) logSkills() {
 	})
 }
 
-func (f *fakeACP) prompt(id json.RawMessage) {
+// listCommands sends the session's commands in the scenarios that list some.
+func (f *fakeACP) listCommands() {
+	names := map[string][]string{"compact": {"compact", "deploy"}, "commands": {"deploy"}}[f.scenario]
+	if names == nil {
+		return
+	}
+	var commands []map[string]string
+	for _, name := range names {
+		commands = append(commands, map[string]string{"name": name, "description": "Runs " + name})
+	}
+	f.update(map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": commands})
+}
+
+// reportCost adds amount to the session's cost and reports the sum.
+func (f *fakeACP) reportCost(amount float64, currency string) {
+	f.cost += amount
+	f.update(map[string]any{"sessionUpdate": "usage_update", "used": 1500, "size": 1000000, "cost": map[string]any{"amount": f.cost, "currency": currency}})
+}
+
+func (f *fakeACP) prompt(m fakeMessage) {
+	id := m.ID
 	switch f.scenario {
+	case "quota":
+		f.fail(id, -32603, "You've hit your session limit: quota exceeded for gemini-4-neon")
+		return
+	case "compact":
+		if !strings.Contains(string(m.Params), `"prompt":[{"text":"/compact","type":"text"}]`) {
+			f.chunk("Hello, world.")
+		}
+	case "cost":
+		f.chunk("Hello, world.")
+		f.reportCost(0.5, "USD")
 	case "tools":
 		f.tools()
 	case "search":

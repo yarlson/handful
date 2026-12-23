@@ -10,7 +10,7 @@ import type { Usage } from "./usage"
 import type { PlanWindow } from "./usage-banner"
 import type { Period } from "./usage-view"
 
-export type Member = { id: string; name: string; effective?: Effective }
+export type Member = { id: string; name: string; engine?: Engine; effective?: Effective }
 
 // TeamSettings is what a team adds to its room. leadId is the current lead; reviewerId is the
 // member that reviews each step, never the lead, and "" for none.
@@ -49,6 +49,7 @@ export type Bot = {
   engine?: Engine // absent on rooms, teams and older servers, where every bot runs on Claude Code
   effective?: Effective // its values in its direct chat; absent on rooms
   configDir?: string // a bot's own Claude Code folder; absent on rooms and older servers
+  noCompact?: boolean // the bot's engine lists no /compact, so the chat menu doesn't offer it
   openQuestions?: number
   incomingHandoffs?: number // on a team: the tasks in its inbox that wait for its lead
   createdAt: number
@@ -373,9 +374,9 @@ export type ServerEvent =
   | { type: "pair" }
   | { type: "planWindows"; planWindows: PlanWindow[] }
 
-// BotSpend is what a bot's turns cost in a period, in US dollars at list price, and the helpers
-// they started.
-export type BotSpend = { botId: string; costUsd: number; helpers: number }
+// BotSpend is what a bot's turns cost in a period, in US dollars at list price, the helpers they
+// started and the tokens they used. The cost is 0 when the bot's engine reports none.
+export type BotSpend = { botId: string; costUsd: number; helpers: number; tokens: number }
 
 // ApiError is a request that failed, with its HTTP status.
 export class ApiError extends Error {

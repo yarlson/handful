@@ -34,7 +34,14 @@ import { UpdatePill, useUpdate } from "@/components/update-pill"
 import { shown } from "@/lib/updates"
 import { WaitingView } from "@/components/questions"
 import { countBadge, waitingCount, waitingKey, type Asked } from "@/lib/questions"
-import { FALLBACK_ALIASES, ModelChip, ModelEffortFields, OPEN_SETTINGS, useDefaults } from "@/components/model"
+import {
+  FALLBACK_ALIASES,
+  ModelChip,
+  ModelEffortFields,
+  NOTHING_INHERITED,
+  OPEN_SETTINGS,
+  useDefaults,
+} from "@/components/model"
 import { inheritedFromGlobal, overrides, teamEffective } from "@/lib/model"
 import { ConnectorsDialog } from "@/components/connectors"
 import { Badge } from "@/components/ui/badge"
@@ -105,6 +112,11 @@ function NewBotDialog({
   const [engine, setEngine] = useState<Engine>("claude")
   const [error, setError] = useState<string | null>(null)
   const defaults = useDefaults()
+  // A model belongs to one engine, so another engine starts at its default.
+  const pickEngine = (e: Engine) => {
+    setEngine(e)
+    setModel("")
+  }
   const create = async () => {
     try {
       const bot = await api.createBot(name, instructions, { model, effort, engine })
@@ -145,21 +157,16 @@ function NewBotDialog({
         </div>
         <Disclosure className="text-sm" label="Engine, model and effort (optional)">
           <div className="mt-3 flex flex-col gap-3">
-            <EngineField id="new" engine={engine} onEngine={setEngine} />
+            <EngineField id="new" engine={engine} onEngine={pickEngine} />
             <ModelEffortFields
+              key={engine}
               id="new"
+              engine={engine}
               model={model}
               effort={effort}
               onModel={setModel}
               onEffort={setEffort}
-              inherited={
-                defaults
-                  ? inheritedFromGlobal(defaults)
-                  : {
-                      model: { value: "", source: "claude-code" },
-                      effort: { value: "", source: "claude-code" },
-                    }
-              }
+              inherited={defaults ? inheritedFromGlobal(defaults) : NOTHING_INHERITED}
               defaults={defaults}
             />
           </div>
@@ -1371,7 +1378,12 @@ export function App() {
                 )}
                 {bot.team && !panel && <span className="flex-1 xl:hidden max-md:hidden" />}
                 {bot.effective && rights.computer && (
-                  <ModelChip effective={bot.effective} aliases={aliases} onClick={() => showTab("settings")} />
+                  <ModelChip
+                    effective={bot.effective}
+                    engine={bot.engine}
+                    aliases={aliases}
+                    onClick={() => showTab("settings")}
+                  />
                 )}
                 {bot.team && defaults && rights.computer && (
                   <ModelChip

@@ -64,15 +64,10 @@ test("effort levels read as words, and xhigh is spelled out", () => {
 })
 
 test("each source has a name", () => {
-  assert.deepEqual((["team", "global", "flag", "config", "env", "bot", "claude-code"] as const).map(sourceName), [
-    "team",
-    "global settings",
-    "flag",
-    "config",
-    "environment",
-    "this bot",
-    "Claude Code default",
-  ])
+  assert.deepEqual(
+    (["team", "global", "flag", "config", "env", "bot", "claude-code"] as const).map((s) => sourceName(s)),
+    ["team", "global settings", "flag", "config", "environment", "this bot", "Claude Code default"],
+  )
 })
 
 test("the Default options name what they inherit, and never an effort level nothing sets", () => {
@@ -209,4 +204,24 @@ test("the note names only the subagent variables, and where the executor's model
     "CLAUDE_CODE_SUBAGENT_MODEL, CLAUDE_CODE_SUBAGENT_EFFORT ignored: Handful bots' executor helpers use the Helper model in Settings → General; other helpers use the bot's model.",
   )
   assert.isNull(ignoredNote(defaults({ envOverrides: ["CLAUDE_CODE_EFFORT_LEVEL"] })))
+})
+
+test("a bot on another engine shows that engine's defaults", () => {
+  const unset = { value: "", source: "claude-code" as const }
+  for (const [engine, name] of [
+    ["codex", "Codex"],
+    ["antigravity", "Antigravity"],
+  ] as const) {
+    assert.equal(sourceName("claude-code", engine), `${name} default`)
+    assert.equal(defaultModelOption(unset, [], engine), `${name} default`)
+    assert.equal(defaultEffortOption(unset, engine), `${name} default`)
+    assert.equal(sourceLine(eff({}), engine), name)
+    assert.equal(sourceLine(eff({ modelSource: "bot" }), engine), `model own · effort ${name}`)
+    assert.equal(chipLabel(eff({}), aliases, engine), `Model ${name} default, from ${name}. Effort: ${name} default.`)
+    assert.equal(
+      chipLabel(eff({ model: "gpt-5", modelSource: "bot", effort: "low", effortSource: "claude-code" }), [], engine),
+      `Model gpt-5, set on this bot. Requested effort low, from ${name}.`,
+    )
+    assert.equal(postTooltip({ effort: "low" }, aliases, engine), `Written with the ${name} default model · effort low`)
+  }
 })

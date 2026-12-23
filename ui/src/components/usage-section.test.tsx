@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { assert, test } from "vitest"
 import type { Bot } from "@/lib/api"
 import type { PlanWindow } from "@/lib/usage-banner"
-import { PlanWindowBars, SpendList } from "./usage-section"
+import { PlanWindowBars, SpendList, UsageSection } from "./usage-section"
 
 const riga = { locale: "en-GB", timeZone: "Europe/Riga" }
 
@@ -60,9 +60,9 @@ test("each bot's row has its share, a link to its Settings, its model and effort
   const html = renderToStaticMarkup(
     <SpendList
       shares={[
-        { botId: "b1", percent: 67, helpers: 1 },
-        { botId: "b2", percent: 33, helpers: 0 },
-        { botId: "gone", percent: 0, helpers: 2 },
+        { botId: "b1", percent: 67, helpers: 1, tokens: 5000 },
+        { botId: "b2", percent: 33, helpers: 0, tokens: 5000 },
+        { botId: "gone", percent: 0, helpers: 2, tokens: 5000 },
       ]}
       bots={[bot("b2", "Scout"), bot("b1", "Dev")]}
       aliases={["opus"]}
@@ -79,4 +79,25 @@ test("each bot's row has its share, a link to its Settings, its model and effort
 
 test("a period with no bot turn says so", () => {
   assert.include(renderToStaticMarkup(<SpendList shares={[]} bots={[]} aliases={[]} />), "No bot turns in this period.")
+})
+
+test("a bot whose engine reports no cost shows its tokens in place of a share and helper runs", () => {
+  const html = renderToStaticMarkup(
+    <SpendList
+      shares={[{ botId: "b1", percent: null, helpers: 0, tokens: 43_000 }]}
+      bots={[{ ...bot("b1", "Glider"), engine: "antigravity" }]}
+      aliases={["opus"]}
+    />,
+  )
+  assert.include(html, ">—</span>")
+  assert.include(html, ">43k tokens</span>")
+  assert.notInclude(html, "%")
+  assert.notInclude(html, "helper run")
+})
+
+test("the note under the shares says when a bot on another engine shows a share", () => {
+  assert.include(
+    renderToStaticMarkup(<UsageSection windows={[]} bots={[]} aliases={[]} />),
+    "Shares use Claude Code&#x27;s cost estimate at list price. It is not a bill and not the plan limit. Bots on Codex and Antigravity show a cost share only when their engine reports a cost; otherwise they show tokens.",
+  )
 })

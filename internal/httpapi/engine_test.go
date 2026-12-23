@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -81,6 +82,58 @@ func TestBotEndpointsCarryTheEngineAndRefuseAnUnknownOne(t *testing.T) {
 	}
 	if engines[ana.ID] != "antigravity" || engines[cy.ID] != "codex" || len(engines) != 2 {
 		t.Fatalf("GET /api/bots engines = %v; want Ana antigravity, Cy codex and no room engine", engines)
+	}
+}
+
+// A bot on another engine takes neither the global nor the team's defaults, in its own chat and as
+// a member, and the API says when the chat menu leaves /compact out.
+func TestABotOnAnotherEngineShowsNoClaudeDefaults(t *testing.T) {
+	h, _ := newModelHandler(t, core.NewDefaults("opus", core.DefaultFromConfig, "high", core.DefaultFromConfig, func(string) string { return "" }))
+	type view struct {
+		ID        string          `json:"id"`
+		Engine    string          `json:"engine"`
+		Effective *core.Effective `json:"effective"`
+		NoCompact bool            `json:"noCompact"`
+		Members   []view          `json:"members"`
+	}
+	send := func(method, target, body string, wantCode int) view {
+		t.Helper()
+		rec := do(h, method, target, body, jsonHeader)
+		var v view
+		if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil || rec.Code != wantCode {
+			t.Fatalf("%s %s = %d %s, %v; want %d", method, target, rec.Code, rec.Body, err, wantCode)
+		}
+		return v
+	}
+	own := core.Effective{ModelSource: core.SourceClaudeCode, EffortSource: core.SourceClaudeCode}
+	global := core.Effective{Model: "opus", ModelSource: core.SourceGlobal, Effort: "high", EffortSource: core.SourceGlobal}
+	var ids []string
+	for _, c := range []struct {
+		engine    string
+		want      core.Effective
+		noCompact bool
+	}{{core.EngineClaude, global, false}, {core.EngineCodex, own, false}, {core.EngineAntigravity, own, true}} {
+		v := send("POST", "/api/bots", `{"name":"`+c.engine+`","engine":"`+c.engine+`"}`, http.StatusCreated)
+		if v.Effective == nil || *v.Effective != c.want || v.NoCompact != c.noCompact {
+			t.Errorf("%s: effective %+v, noCompact %v; want %+v, %v", c.engine, v.Effective, v.NoCompact, c.want, c.noCompact)
+		}
+		ids = append(ids, v.ID)
+	}
+	room := send("POST", "/api/rooms", `{"name":"Standup","memberIds":["`+ids[0]+`","`+ids[1]+`","`+ids[2]+`"]}`, http.StatusCreated)
+	if room.NoCompact || len(room.Members) != 3 {
+		t.Fatalf("room = %+v; want 3 members and /compact in its menu", room)
+	}
+	for _, m := range room.Members {
+		want := own
+		if m.Engine == core.EngineClaude {
+			want = global
+		}
+		if m.Effective == nil || *m.Effective != want {
+			t.Errorf("member on %q: effective %+v; want %+v", m.Engine, m.Effective, want)
+		}
+	}
+	if engines := []string{room.Members[0].Engine, room.Members[1].Engine, room.Members[2].Engine}; !slices.Equal(engines, []string{core.EngineClaude, core.EngineCodex, core.EngineAntigravity}) {
+		t.Errorf("member engines = %q", engines)
 	}
 }
 

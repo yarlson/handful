@@ -55,7 +55,7 @@ func TestATurnStoresTheSpendOfItsResult(t *testing.T) {
 	h.start(t)
 	h.say(t, bot.ID, "go")
 	bots, models := storedSpend(t, h, bot.ID)
-	wantBots := []core.BotSpend{{BotID: bot.ID, CostUSD: 0.00513185, Helpers: 1}}
+	wantBots := []core.BotSpend{{BotID: bot.ID, CostUSD: 0.00513185, Helpers: 1, Tokens: 55181}}
 	if !reflect.DeepEqual(bots, wantBots) {
 		t.Errorf("spend of the day = %+v; want %+v", bots, wantBots)
 	}

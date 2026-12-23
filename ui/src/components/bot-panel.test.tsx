@@ -98,6 +98,22 @@ test("a bot's Instructions field says that they are the CLAUDE.md in its Claude 
   assert.notInclude(room, "aria-describedby")
 })
 
+test("a bot on Codex or Antigravity has a Bot folder, and its engine gets the instructions in every turn", () => {
+  for (const [engine, name] of [
+    ["codex", "Codex"],
+    ["antigravity", "Antigravity"],
+  ] as const) {
+    const html = settings({ ...agent, engine, configDir: "/Users/ana/.handful/bots/bot-ana/claude" })
+    assert.include(html, ">Bot folder</label>")
+    assert.include(
+      html,
+      `>Kept in <code>CLAUDE.md</code> in the bot folder, where you can also edit it by hand. Handful gives it to ${name} in every turn.</p>`,
+    )
+    assert.notInclude(html, "Claude Code folder")
+    assert.equal(html.split(`>${name} default</span>`).length - 1, 2)
+  }
+})
+
 test("a bot's settings show its engine above Model and effort, with the help line", () => {
   const html = settings({ ...agent, engine: "codex" })
   const engine = html.indexOf('for="bot-engine">Engine</label>')

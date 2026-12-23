@@ -174,6 +174,10 @@ func TestABotOnAntigravityRunsItsTurnOverACP(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(h.dir, "AGENTS.md"), []byte("Use plain words."), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	long := strings.Repeat("x", 64<<10)
+	if err := os.WriteFile(filepath.Join(h.dir, "CLAUDE.md"), []byte(long+"y"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	h.start(t)
 	if status, errText := h.agyTurn(t, bot.ID, "hi"); status != "done" {
 		t.Fatalf("turn = %s %q; want done", status, errText)
@@ -209,6 +213,7 @@ func TestABotOnAntigravityRunsItsTurnOverACP(t *testing.T) {
 		"Antigravity loads AGENTS.md and GEMINI.md from your working directory",
 		"Contents of " + h.svc.InstructionsFile(bot.ID) + ":\n\nBe brief.",
 		"Contents of " + filepath.Join(h.dir, "AGENTS.md") + ":\n\nUse plain words.",
+		"Contents of " + filepath.Join(h.dir, "CLAUDE.md") + ":\n\n" + long + "\n[Handful cut this file at 64 KiB.]",
 	} {
 		if !strings.Contains(appended, want) {
 			t.Errorf("the appended system prompt lacks %q:\n%s", want, appended)
@@ -395,6 +400,9 @@ func TestAnAntigravityTurnAsksForToolsAndReadsFilesThroughHandful(t *testing.T) 
 		`session/request_permission {"outcome":{"optionId":"deny","outcome":"selected"}}`,
 		`fs/read_text_file {"content":"two\n"}`,
 		`fs/read_text_file {"code":-32603,"message":"Handful does not let bots read ` + secret + `: it holds Handful's secrets."}`,
+		`fs/read_text_file {"code":-32603,"message":"open ` + filepath.Join(h.dir, "missing.txt") + `: no such file or directory"}`,
+		`fs/read_text_file {"code":-32602,"message":"Handful could not read the request: json: cannot unmarshal number into Go struct field .path of type string"}`,
+		`session/request_permission {"code":-32602,"message":"Handful could not read the permission request: json: cannot unmarshal string into Go struct field acpPermission.toolCall of type agent.acpToolCall"}`,
 		`terminal/create {"code":-32601,"message":"Handful does not handle terminal/create"}`,
 		`session/request_permission {"outcome":{"optionId":"allow","outcome":"selected"}}`,
 		`session/request_permission {"outcome":{"optionId":"allow","outcome":"selected"}}`,

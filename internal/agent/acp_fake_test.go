@@ -286,6 +286,9 @@ func (f *fakeACP) tools() {
 	f.request("session/request_permission", permissionParams(map[string]any{"toolCallId": "t2", "name": "read_file", "kind": "read", "title": "Read the key", "rawInput": map[string]string{"Path": secret}}))
 	f.request("fs/read_text_file", map[string]any{"path": "notes.txt", "line": 2, "limit": 1})
 	f.request("fs/read_text_file", map[string]any{"path": secret})
+	f.request("fs/read_text_file", map[string]any{"path": filepath.Join(filepath.Dir(secret), "missing.txt")})
+	f.request("fs/read_text_file", map[string]any{"path": 5})
+	f.request("session/request_permission", map[string]any{"toolCall": "t7"})
 	f.request("terminal/create", map[string]any{"command": "ls"})
 	send := map[string]any{"toolCallId": "t3", "name": "mcp_handful_send_to_user", "kind": "other", "status": "pending", "title": "Run mcp_handful_send_to_user", "rawInput": map[string]string{"toolSummary": "Tell the user"}}
 	f.update(toolCallUpdate(send))

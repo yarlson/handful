@@ -29,9 +29,10 @@ func TestMain(m *testing.M) {
 // first, and Handful's answer to each of its own requests as "answer <method> <JSON>".
 //
 // Scenarios: "reply" answers "Hello, world."; "tools" makes the tool calls of
-// TestAnAntigravityTurnAsksForToolsAndReadsFilesThroughHandful; "wait" runs a command until
+// TestAnAntigravityTurnAsksForToolsAndReadsFilesThroughHandful; "search" makes those of
+// TestAnAntigravityTurnSearchesOnlyWhereHandfulLetsIt; "wait" runs a command until
 // session/cancel; "mute" never answers a prompt; "crash" ends at initialize; "old" reports
-// version 1.4.9; "noappend" can't append to its system prompt; "plan" starts in another mode;
+// version 1.4.9; "noversion" reports none; "noappend" can't append to its system prompt; "plan" starts in another mode;
 // "signedout" refuses a session; "swap" runs gemini-4-neon whatever model is set; "unlisted"
 // lists no values for its options.
 type fakeACP struct {
@@ -183,6 +184,9 @@ func (f *fakeACP) initialize() map[string]any {
 	if f.scenario == "old" {
 		version = "1.4.9"
 	}
+	if f.scenario == "noversion" {
+		version = ""
+	}
 	return map[string]any{
 		"protocolVersion": 1,
 		"agentInfo":       map[string]string{"name": "Antigravity ACP Server", "version": version},
@@ -254,6 +258,8 @@ func (f *fakeACP) prompt(id json.RawMessage) {
 	switch f.scenario {
 	case "tools":
 		f.tools()
+	case "search":
+		f.search()
 	case "wait":
 		child := exec.CommandContext(context.Background(), "sleep", "60")
 		if err := child.Start(); err != nil {
@@ -318,6 +324,25 @@ func (f *fakeACP) tools() {
 	f.chunk("Done")
 	f.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "t5", "status": "failed", "content": []any{textContent("The user denied it.")}})
 	f.chunk(".")
+}
+
+// search asks for the reads and searches of the "search" scenario, in order. FAKE_ACP_DATA is
+// the data folder.
+func (f *fakeACP) search() {
+	data := os.Getenv("FAKE_ACP_DATA")
+	cwd, _ := os.Getwd()
+	ask := func(kind string, input map[string]string) {
+		f.request("session/request_permission", permissionParams(map[string]any{"toolCallId": "s", "name": "find", "kind": kind, "title": "Find", "rawInput": input}))
+	}
+	ask("search", map[string]string{"SearchPath": data})
+	ask("search", map[string]string{"SearchDirectory": filepath.Dir(data)})
+	ask("search", map[string]string{"SearchPath": filepath.Dir(cwd)})
+	ask("read", map[string]string{"Path": filepath.Join(data, "UI-KEY")})
+	ask("read", map[string]string{"Path": filepath.Join(cwd, "notes.txt")})
+	ask("search", map[string]string{"SearchPath": cwd})
+	ask("search", map[string]string{"Query": "no path"})
+	ask("read", map[string]string{"Path": "~/notes.txt"})
+	f.chunk("Done.")
 }
 
 // toolCallUpdate is the session/update that starts call.

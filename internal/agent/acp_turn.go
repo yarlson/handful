@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -172,7 +173,8 @@ func (a *acpTurn) initialize(ctx context.Context) error {
 	}
 	version := res.AgentInfo.Version
 	if !versionAtLeast(version, a.e.minVersion) {
-		return fmt.Errorf("%s %s is too old for Handful. Update it to %s or later, then try again.", a.program, version, a.e.minVersion) //nolint:staticcheck // the chat shows this sentence as it is
+		name := strings.TrimSpace(a.program + " " + version)
+		return fmt.Errorf("%s is too old for Handful. Update it to %s or later, then try again.", name, a.e.minVersion) //nolint:staticcheck // the chat shows this sentence as it is
 	}
 	if !a.e.appendsPrompt(res.AgentCapabilities) {
 		return fmt.Errorf("%s %s does not take Handful's instructions for the session. Update it, then try again.", a.program, version) //nolint:staticcheck // the chat shows this sentence as it is
@@ -561,7 +563,8 @@ func (tc acpToolCall) output() string {
 	return string(tc.RawOutput)
 }
 
-// paths are the files that tool call tc names: its locations and the path fields of its input.
+// paths are the files and folders that tool call tc names: its locations and the path and
+// directory fields of its input, in the order of their names.
 func (tc acpToolCall) paths() []string {
 	var paths []string
 	for _, l := range tc.Locations {
@@ -569,14 +572,15 @@ func (tc acpToolCall) paths() []string {
 	}
 	var in map[string]any
 	if json.Unmarshal(tc.RawInput, &in) != nil {
-		return paths
+		in = nil
 	}
-	for k, v := range in {
-		if s, ok := v.(string); ok && strings.HasSuffix(strings.ToLower(k), "path") {
+	for _, k := range slices.Sorted(maps.Keys(in)) {
+		name := strings.ToLower(k)
+		if s, ok := in[k].(string); ok && (strings.HasSuffix(name, "path") || strings.HasSuffix(name, "directory")) {
 			paths = append(paths, s)
 		}
 	}
-	return paths
+	return slices.DeleteFunc(paths, func(p string) bool { return p == "" })
 }
 
 // diff is the file change that tool call tc shows; nil for none.
@@ -682,15 +686,23 @@ func (a *acpTurn) permission(ctx context.Context, params json.RawMessage) (any, 
 	return acpCancelled, nil
 }
 
-// permits decides on tool call tc. Handful's own tools need no card. A read needs none either,
-// unless it names a file of Handful's secrets, which it may not read. Any other call goes to the
-// user's card, under the reviewer rule and the user's grants.
+// permits decides on tool call tc. Handful's own tools need no card. A read or a search needs
+// none either when it names what it reads, and is refused when it can reach Handful's secrets.
+// Any other call goes to the user's card, under the reviewer rule and the user's grants.
 func (a *acpTurn) permits(ctx context.Context, tc acpToolCall) (bool, error) {
 	if tc.handfuls() {
 		return true, nil
 	}
 	if tc.Kind == "read" || tc.Kind == "search" {
-		return !slices.ContainsFunc(tc.paths(), a.secret), nil
+		paths := tc.paths()
+		if slices.ContainsFunc(paths, a.secret) {
+			return false, nil
+		}
+		// Whether the engine expands "~" is its own choice, so such a path names no known file.
+		home := slices.ContainsFunc(paths, func(p string) bool { return strings.HasPrefix(p, "~") })
+		if len(paths) > 0 && !home {
+			return true, nil
+		}
 	}
 	tool, input := cardForm(tc)
 	allow, _, err := tools{svc: a.r.svc}.decide(ctx, a.rc, tool, input)
@@ -698,7 +710,7 @@ func (a *acpTurn) permits(ctx context.Context, tc acpToolCall) (bool, error) {
 }
 
 // secret reports whether file, absolute or relative to the turn's working folder, is one of
-// handfulSecrets.
+// handfulSecrets or a folder that can hold one.
 func (a *acpTurn) secret(file string) bool {
 	return secretPath(a.r.svc.DataDir(), a.cwd, file)
 }
@@ -717,10 +729,11 @@ func (a *acpTurn) readFile(params json.RawMessage) (any, *acpError) {
 	if a.secret(p.Path) {
 		return nil, &acpError{Code: -32603, Message: "Handful does not let bots read " + p.Path + ": it holds Handful's secrets."}
 	}
-	text, err := readText(filepath.Join(a.cwd, p.Path))
-	if filepath.IsAbs(p.Path) {
-		text, err = readText(p.Path)
+	file := p.Path
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(a.cwd, file)
 	}
+	text, err := readText(file)
 	if err != nil {
 		return nil, &acpError{Code: -32603, Message: err.Error()}
 	}
@@ -757,7 +770,7 @@ func lineRange(text string, line, limit int) string {
 }
 
 // secretPath reports whether file, absolute or relative to cwd, is one of handfulSecrets in
-// dataDir, by its path or by the real path it links to.
+// dataDir or a folder that can hold one, by its path or by the real path it links to.
 func secretPath(dataDir, cwd, file string) bool {
 	if !filepath.IsAbs(file) {
 		file = filepath.Join(cwd, file)
@@ -768,12 +781,17 @@ func secretPath(dataDir, cwd, file string) bool {
 	}
 	roots := []string{absolute(dataDir)}
 	if real, err := filepath.EvalSymlinks(dataDir); err == nil {
-		roots = append(roots, real)
+		// macOS also shows its data volume here, with no link that EvalSymlinks could follow.
+		roots = append(roots, real, filepath.Join("/System/Volumes/Data", real))
 	}
 	for _, f := range files {
+		// macOS opens any file under /.vol, /.nofollow and /.resolve too.
+		if strings.HasPrefix(f, "/.") {
+			return true
+		}
 		for _, root := range roots {
-			rel, err := filepath.Rel(root, f)
-			if err == nil && matchesSecret(filepath.ToSlash(rel)) {
+			rel, err := filepath.Rel(foldCase(root), foldCase(f))
+			if err == nil && reachesSecret(filepath.ToSlash(rel)) {
 				return true
 			}
 		}
@@ -781,21 +799,31 @@ func secretPath(dataDir, cwd, file string) bool {
 	return false
 }
 
-// matchesSecret reports whether rel, a path relative to the data folder, matches one of
-// handfulSecrets: "dir/**" is dir and all below it, and "*" stays in one folder.
-func matchesSecret(rel string) bool {
-	parts := strings.Split(rel, "/")
-	for _, pattern := range handfulSecrets {
-		name := rel
-		if dir, all := strings.CutSuffix(pattern, "/**"); all {
-			pattern = dir
-			name = strings.Join(parts[:min(strings.Count(dir, "/")+1, len(parts))], "/")
-		}
-		if ok, _ := path.Match(pattern, name); ok {
-			return true
-		}
+// foldCase maps names that a case-insensitive disk takes for the same file to one name.
+// Lowercase alone leaves letters such as "ſ", whose uppercase is "S".
+func foldCase(name string) string {
+	return strings.ToLower(strings.ToUpper(name))
+}
+
+// reachesSecret reports whether rel, a path relative to the data folder with its case folded, is
+// one of handfulSecrets, is below one, or is a folder that can hold one: the data folder, a
+// folder above it, or the start of a pattern. "*" stays in one folder.
+func reachesSecret(rel string) bool {
+	if strings.Trim(rel, "./") == "" {
+		return true
 	}
-	return false
+	parts := strings.Split(rel, "/")
+	return slices.ContainsFunc(handfulSecrets, func(pattern string) bool {
+		for i, name := range strings.Split(strings.TrimSuffix(pattern, "/**"), "/") {
+			if i == len(parts) {
+				return true
+			}
+			if ok, _ := path.Match(name, parts[i]); !ok {
+				return false
+			}
+		}
+		return true
+	})
 }
 
 // engineFolder is the Handful-owned folder of one turn's engine files: its .agents/skills holds

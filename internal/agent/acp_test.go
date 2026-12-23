@@ -25,6 +25,13 @@ func TestSecretPathMatchesHandfulsSecretsByPathAndByLink(t *testing.T) {
 	if err := os.Symlink(filepath.Join(data, "ui-key"), filepath.Join(cwd, "key-link")); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Symlink(data, filepath.Join(cwd, "data-link")); err != nil {
+		t.Fatal(err)
+	}
+	real, err := filepath.EvalSymlinks(data)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		file string
 		want bool
@@ -46,6 +53,25 @@ func TestSecretPathMatchesHandfulsSecretsByPathAndByLink(t *testing.T) {
 		{filepath.Join(data, "runs", "x"), false},
 		{filepath.Join(data, "bots", "b1", "workspace", "handful.db"), false},
 		{filepath.Join(filepath.Dir(data), "ui-key"), false},
+		{filepath.Join(filepath.Dir(data), "other"), false},
+		{filepath.Join(data, "UI-KEY"), true},
+		{filepath.Join(data, "Connectors.json"), true},
+		{filepath.Join(data, "connector\u017f.json"), true},
+		{filepath.Join(data, "bots", "b1", "Antigravity", "conversations", "x.db"), true},
+		{filepath.Join(strings.ToUpper(data), "ui-key"), true},
+		{data, true},
+		{filepath.Dir(data), true},
+		{"/", true},
+		{filepath.Join(data, "bots"), true},
+		{filepath.Join(data, "bots", "b1"), true},
+		{"..", true},
+		{".", false},
+		{"data-link", true},
+		{filepath.Join(data, "bots", "b1", "engine"), false},
+		{filepath.Join(data, "teams"), false},
+		{"/System/Volumes/Data" + filepath.Join(real, "ui-key"), true},
+		{"/System/Volumes/Data", true},
+		{"/.vol/1/2", true},
 	} {
 		if got := secretPath(data, cwd, c.file); got != c.want {
 			t.Errorf("secretPath(%q) = %v; want %v", c.file, got, c.want)
@@ -124,6 +150,8 @@ func TestCardFormMapsToolCallsToHandfulsTools(t *testing.T) {
 	}{
 		{`{"name":"read_file","kind":"read","locations":[{"path":"a.go"}]}`, "Read", `{"file_path":"a.go"}`},
 		{`{"name":"grep","kind":"search","rawInput":{"SearchPath":"src"}}`, "Read", `{"file_path":"src"}`},
+		{`{"name":"find","kind":"search","rawInput":{"Pattern":"*.go","SearchDirectory":"src"}}`, "Read", `{"file_path":"src"}`},
+		{`{"name":"grep","kind":"search","locations":[{"path":""}],"rawInput":{"Query":"x"}}`, "Read", `{"file_path":""}`},
 		{`{"name":"run_command","kind":"execute","title":"ls","rawInput":{"CommandLine":"ls -la","toolSummary":"List"}}`, "Bash", `{"command":"ls -la","description":"List"}`},
 		{`{"name":"run","kind":"execute","title":"make test"}`, "Bash", `{"command":"make test","description":""}`},
 		{`{"name":"edit_file","kind":"edit","content":[{"type":"diff","path":"/w/a.go","oldText":"x","newText":"y"}]}`, "Edit", `{"file_path":"/w/a.go","new_string":"y","old_string":"x"}`},

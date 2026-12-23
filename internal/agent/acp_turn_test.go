@@ -460,6 +460,43 @@ func TestAnAntigravityTurnAsksForToolsAndReadsFilesThroughHandful(t *testing.T) 
 	}
 }
 
+// A read or a search runs without a card only when it names what it reads and can't reach
+// Handful's secrets; one that names nothing goes to the user.
+func TestAnAntigravityTurnSearchesOnlyWhereHandfulLetsIt(t *testing.T) {
+	t.Parallel()
+	h := newAgyHarness(t, "search")
+	h.env = append(h.env, "FAKE_ACP_DATA="+h.dir)
+	bot := h.newAgyBot(t, "Glider", "", "")
+	h.start(t)
+	id, _, err := h.svc.SubmitUserMessage(context.Background(), bot.ID, "look", "n1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ input, decision string }{
+		{`{"file_path":""}`, core.DecisionOnce},
+		{`{"file_path":"~/notes.txt"}`, core.DecisionDeny},
+	} {
+		card := h.waitEntry(t, bot.ID, func(e core.Entry) bool {
+			return e.Kind == core.KindApproval && bodyField(e, "status") == "pending"
+		})
+		if got := jsonOf(t, bodyField(card, "input")); bodyField(card, "tool") != "Read" || got != c.input {
+			t.Errorf("card = %v %s; want Read %s", bodyField(card, "tool"), got, c.input)
+		}
+		if err := h.svc.ResolveApproval(context.Background(), card.ID, c.decision); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if status, errText := h.turnEnd(t, id); status != "done" {
+		t.Fatalf("turn = %s %q; want done", status, errText)
+	}
+	allow := `session/request_permission {"outcome":{"optionId":"allow","outcome":"selected"}}`
+	deny := `session/request_permission {"outcome":{"optionId":"deny","outcome":"selected"}}`
+	want := []string{deny, deny, deny, deny, allow, allow, allow, deny}
+	if got := h.answers(t); !slices.Equal(got, want) {
+		t.Errorf("answers =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 // M2, M3, M8, AC17, AC23: a turn that can't run on the engine fails with a line that says why and
 // what to do, and sends no prompt.
 func TestAnAntigravityTurnThatCantRunSaysWhy(t *testing.T) {
@@ -468,6 +505,7 @@ func TestAnAntigravityTurnThatCantRunSaysWhy(t *testing.T) {
 		scenario, program, want string
 	}{
 		{scenario: "old", want: "<agy> 1.4.9 is too old for Handful. Update it to 1.5.1 or later, then try again."},
+		{scenario: "noversion", want: "<agy> is too old for Handful. Update it to 1.5.1 or later, then try again."},
 		{scenario: "noappend", want: "<agy> 1.5.23 does not take Handful's instructions for the session. Update it, then try again."},
 		{scenario: "plan", want: "Handful stopped this turn: Antigravity did not start in a mode that asks you before it changes files or uses the network. Antigravity reported mode 'accept-edits'."},
 		{scenario: "signedout", want: "This bot is not signed in to Antigravity. Run agy in a terminal and sign in, then try again. With a Gemini API key, set modelProvider to gemini in <home>/antigravity-cli/settings.json and set GEMINI_API_KEY in the environment that starts Handful. Antigravity said: Authentication required"},

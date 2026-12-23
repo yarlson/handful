@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -81,16 +82,9 @@ func versionAtLeast(v, min string) bool {
 	if have == nil {
 		return false
 	}
-	for i, w := range want {
-		h := 0
-		if i < len(have) {
-			h = have[i]
-		}
-		if h != w {
-			return h > w
-		}
-	}
-	return true
+	// A part that v leaves out is 0.
+	have = append(have, make([]int, len(want))...)
+	return slices.Compare(have[:len(want)], want) >= 0
 }
 
 // versionParts returns the numbers of a version such as "1.5.23" or "1.5.23-beta", or nil when

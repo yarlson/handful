@@ -2,12 +2,14 @@ package agent
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -30,7 +32,8 @@ func TestMain(m *testing.M) {
 // TestAnAntigravityTurnAsksForToolsAndReadsFilesThroughHandful; "wait" runs a command until
 // session/cancel; "mute" never answers a prompt; "crash" ends at initialize; "old" reports
 // version 1.4.9; "noappend" can't append to its system prompt; "plan" starts in another mode;
-// "signedout" refuses a session; "swap" runs gemini-4-neon whatever model is set.
+// "signedout" refuses a session; "swap" runs gemini-4-neon whatever model is set; "unlisted"
+// lists no values for its options.
 type fakeACP struct {
 	scenario string
 	args     []string
@@ -201,6 +204,9 @@ func (f *fakeACP) setup() map[string]any {
 func (f *fakeACP) options() []any {
 	option := func(id, current string, values ...string) map[string]any {
 		var options []map[string]string
+		if f.scenario == "unlisted" {
+			values = nil
+		}
 		for _, v := range values {
 			options = append(options, map[string]string{"value": v, "name": v})
 		}
@@ -249,6 +255,12 @@ func (f *fakeACP) prompt(id json.RawMessage) {
 	case "tools":
 		f.tools()
 	case "wait":
+		child := exec.CommandContext(context.Background(), "sleep", "60")
+		if err := child.Start(); err != nil {
+			f.logf("start the command: %v", err)
+			return
+		}
+		f.logf("child %d", child.Process.Pid)
 		f.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "w1", "name": "run_command", "kind": "execute", "status": "in_progress", "title": "sleep 60", "rawInput": map[string]any{"CommandLine": "sleep 60"}})
 		for {
 			m, ok := f.read()
@@ -303,8 +315,9 @@ func (f *fakeACP) tools() {
 	command := map[string]any{"toolCallId": "t5", "name": "run_command", "kind": "execute", "status": "pending", "title": "rm -rf build", "rawInput": map[string]any{"CommandLine": "rm -rf build", "toolSummary": "Clean the build"}}
 	f.update(toolCallUpdate(command))
 	f.request("session/request_permission", permissionParams(command))
+	f.chunk("Done")
 	f.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "t5", "status": "failed", "content": []any{textContent("The user denied it.")}})
-	f.chunk("Done.")
+	f.chunk(".")
 }
 
 // toolCallUpdate is the session/update that starts call.

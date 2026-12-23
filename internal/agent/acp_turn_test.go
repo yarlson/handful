@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -27,6 +30,15 @@ func newAgyHarness(t *testing.T, scenario string) *harness {
 	}
 	h.runner.cfg.AgyPath, h.runner.cfg.Version = exe, "9.9.9"
 	h.env = append(h.env, "FAKE_ACP="+scenario, "FAKE_ACP_LOG="+filepath.Join(h.dir, "acp.log"))
+	h.runner.log = slog.New(slog.NewTextHandler(h.logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	// No scenario makes these steps fail: one that logs without an error shows here.
+	t.Cleanup(func() {
+		for _, msg := range []string{"send session/cancel", "answer the engine", "decide on a tool call", "remove the engine folder"} {
+			if logs := h.logs.String(); strings.Contains(logs, `msg="`+msg+`"`) {
+				t.Errorf("the runner logged %q:\n%s", msg, logs)
+			}
+		}
+	})
 	return h
 }
 
@@ -171,10 +183,10 @@ func TestABotOnAntigravityRunsItsTurnOverACP(t *testing.T) {
 	if err := os.WriteFile(h.svc.InstructionsFile(bot.ID), []byte("Be brief."), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(h.dir, "AGENTS.md"), []byte("Use plain words."), 0o600); err != nil {
+	long := strings.Repeat("x", 64<<10)
+	if err := os.WriteFile(filepath.Join(h.dir, "AGENTS.md"), []byte(long), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	long := strings.Repeat("x", 64<<10)
 	if err := os.WriteFile(filepath.Join(h.dir, "CLAUDE.md"), []byte(long+"y"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -212,12 +224,21 @@ func TestABotOnAntigravityRunsItsTurnOverACP(t *testing.T) {
 	for _, want := range []string{
 		"Antigravity loads AGENTS.md and GEMINI.md from your working directory",
 		"Contents of " + h.svc.InstructionsFile(bot.ID) + ":\n\nBe brief.",
-		"Contents of " + filepath.Join(h.dir, "AGENTS.md") + ":\n\nUse plain words.",
+		"Contents of " + filepath.Join(h.dir, "AGENTS.md") + ":\n\n" + long,
 		"Contents of " + filepath.Join(h.dir, "CLAUDE.md") + ":\n\n" + long + "\n[Handful cut this file at 64 KiB.]",
 	} {
 		if !strings.Contains(appended, want) {
 			t.Errorf("the appended system prompt lacks %q:\n%s", want, appended)
 		}
+	}
+	if got := strings.Count(appended, "[Handful cut this file at 64 KiB.]"); got != 1 {
+		t.Errorf("%d files were cut; want only CLAUDE.md, which is over 64 KiB", got)
+	}
+	if blocks := h.sent(t, "session/prompt")[0]["prompt"].([]any); len(blocks) != 1 {
+		t.Errorf("prompt = %s; want one text block", jsonOf(t, blocks))
+	}
+	if got := h.events(t, bot.ID, "connector-sign-in"); got != nil {
+		t.Errorf("sign-in notes = %q; want none for a bot with no connectors", got)
 	}
 	if got := h.sent(t, "session/prompt")[0]["sessionId"]; got != "s-new" {
 		t.Errorf("prompt session = %v; want s-new", got)
@@ -476,7 +497,8 @@ func TestAnAntigravityTurnThatCantRunSaysWhy(t *testing.T) {
 	}
 }
 
-// AC23: Stop sends session/cancel and the turn ends as stopped.
+// AC23: Stop sends session/cancel, the turn ends as stopped, and what the engine started ends
+// with it.
 func TestStoppingAnAntigravityTurnCancelsItsSession(t *testing.T) {
 	t.Parallel()
 	h := newAgyHarness(t, "wait")
@@ -496,6 +518,19 @@ func TestStoppingAnAntigravityTurnCancelsItsSession(t *testing.T) {
 	if got := h.sent(t, "session/cancel"); len(got) != 1 || got[0]["sessionId"] != "s-new" {
 		t.Errorf("cancels = %v; want one of s-new", got)
 	}
+	var child int
+	for _, line := range h.acpLog(t) {
+		if pid, ok := strings.CutPrefix(line, "child "); ok {
+			if child, err = strconv.Atoi(pid); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if child == 0 {
+		t.Fatal("the fake engine started no command")
+	}
+	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+	waitFor(t, "the engine's command ends", func() bool { return syscall.Kill(child, 0) != nil })
 }
 
 // A stop ends the turn after stopWait even when the engine does not answer session/cancel.
@@ -563,6 +598,20 @@ func TestAnAntigravityTurnSetsTheBotsOwnModelAndEffort(t *testing.T) {
 	}
 }
 
+// The engine decides on a model and an effort when it lists no values for them.
+func TestAnAntigravityTurnSetsAModelAndEffortTheEngineDoesNotList(t *testing.T) {
+	t.Parallel()
+	h := newAgyHarness(t, "unlisted")
+	bot := h.newAgyBot(t, "Glider", "gemini-4-carbon", "xhigh")
+	h.start(t)
+	if status, errText := h.agyTurn(t, bot.ID, "hi"); status != "done" {
+		t.Fatalf("turn = %s %q; want done", status, errText)
+	}
+	if got := h.sent(t, "session/set_config_option"); len(got) != 2 {
+		t.Errorf("config options set = %v; want the model and the effort", got)
+	}
+}
+
 // AC9: a model or an effort that the engine refuses fails the turn with a line that says where
 // the value comes from; a model that the engine swaps gets a note.
 func TestAnAntigravityTurnReportsAModelOrEffortItCantRun(t *testing.T) {
@@ -608,7 +657,8 @@ func TestAnAntigravityTurnReportsAModelOrEffortItCantRun(t *testing.T) {
 }
 
 // AC21: the bot's skills are copied into the engine's skills folder for the turn, its own skill
-// in place of a shared one of the same name, and the copy goes with the turn.
+// in place of a shared one of the same name, and the copy goes with the turn. The user's skill
+// command is a text block of its own.
 func TestAnAntigravityTurnGetsCopiesOfTheBotsSkills(t *testing.T) {
 	t.Parallel()
 	h := newAgyHarness(t, "reply")
@@ -624,8 +674,12 @@ func TestAnAntigravityTurnGetsCopiesOfTheBotsSkills(t *testing.T) {
 		}
 	}
 	h.start(t)
-	if status, errText := h.agyTurn(t, bot.ID, "hi"); status != "done" {
+	if status, errText := h.agyTurn(t, bot.ID, "/deploy staging"); status != "done" {
 		t.Fatalf("turn = %s %q; want done", status, errText)
+	}
+	blocks := h.sent(t, "session/prompt")[0]["prompt"].([]any)
+	if got := jsonOf(t, blocks[len(blocks)-1]); len(blocks) != 2 || got != `{"text":"/deploy staging","type":"text"}` {
+		t.Errorf("prompt = %s; want the skill command as its second block", jsonOf(t, blocks))
 	}
 	var skills []string
 	for _, line := range h.acpLog(t) {

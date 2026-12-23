@@ -450,12 +450,12 @@ const HELP: Record<Key, string> = {
   helperModel:
     "Model of the executor helper that bots start for research and long reads. Same as the bot: the helper uses the bot's model and effort.",
   maxParallel:
-    "How many bot turns can run at the same time, across all bots. More turns use more of your Claude plan at once.",
+    "How many bot turns can run at the same time, across all bots. More turns use more of your plan at once.",
   claude: "The claude command Handful runs for every turn. Change it only if Claude Code isn't on your PATH.",
   codexAcp: "The codex-acp command Handful runs for bots on Codex. Change it only if the adapter isn't on your PATH.",
   agy: "The agy command Handful runs for bots on Antigravity. Change it only if the Antigravity CLI isn't on your PATH.",
   idleCompaction:
-    "Compacts a bot's session of 100k tokens or more when it has waited 54 minutes for its next turn, before the prompt cache expires. The next turn then starts from the summary.",
+    "Compacts a Claude Code bot's session of 100k tokens or more when it has waited 54 minutes for its next turn, before the prompt cache expires. The next turn then starts from the summary.",
   "updates.autoCheck":
     "Once a day. Each check sends one request to GitHub and nothing else. Applies at the next check, within an hour.",
   "updates.drainMinutes":

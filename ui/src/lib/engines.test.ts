@@ -1,5 +1,5 @@
 import { assert, test } from "vitest"
-import { engineHints, engineOptions, eventRunsOff } from "./engines"
+import { engineHints, engineName, engineOptions, eventRunsOff, onClaudeCode } from "./engines"
 import type { Engine } from "./api"
 
 const CODEX_HINT =
@@ -57,4 +57,10 @@ test("routines take event runs only on Claude Code; other engines are named", ()
     [undefined, "claude", "codex", "antigravity"].map((e) => eventRunsOff(e as Engine | undefined)),
     [undefined, undefined, "Codex", "Antigravity"],
   )
+})
+
+test("a bot without an engine runs on Claude Code", () => {
+  const engines = [undefined, "claude", "codex", "antigravity"] as const
+  assert.deepEqual(engines.map(engineName), ["Claude Code", "Claude Code", "Codex", "Antigravity"])
+  assert.deepEqual(engines.map(onClaudeCode), [true, true, false, false])
 })

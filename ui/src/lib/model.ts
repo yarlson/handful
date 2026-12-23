@@ -1,6 +1,10 @@
 // Model and effort: how the UI names a bot's values and where they come from.
 // The server resolves them (bot → team default → global → environment →
-// Claude Code); this file only words them.
+// Claude Code); this file only words them. A bot on another engine has only its own values,
+// so an unset one is that engine's default.
+
+import type { Engine } from "./api"
+import { engineName, onClaudeCode } from "./engines"
 
 export type ModelSource = "bot" | "team" | "global" | "env" | "claude-code"
 export type GlobalSource = "flag" | "config" | "env" | "claude-code"
@@ -55,30 +59,35 @@ export function effortName(level: string): string {
 }
 
 // sourceName names where a value comes from, for the "Default — …" options.
-export function sourceName(source: ModelSource | GlobalSource): string {
+export function sourceName(source: ModelSource | GlobalSource, engine?: Engine): string {
   if (source === "team") return "team"
   if (source === "global") return "global settings"
   if (source === "flag") return "flag"
   if (source === "config") return "config"
   if (source === "env") return "environment"
   if (source === "bot") return "this bot"
-  return "Claude Code default"
+  return `${engineName(engine)} default`
 }
 
 // Inherited is what a value would be without the bot's (or team's) own setting.
 export type Inherited = { value: string; source: ModelSource | GlobalSource }
 
 // defaultModelOption is the label of the select's first option, which inherits.
-export function defaultModelOption(inherited: Inherited, aliases: string[]): string {
-  if (!inherited.value) return "Claude Code default"
+export function defaultModelOption(inherited: Inherited, aliases: string[], engine?: Engine): string {
+  if (!inherited.value) return sourceName("claude-code", engine)
   return `Default — ${modelName(inherited.value, aliases)} (from ${sourceName(inherited.source)})`
 }
 
 // defaultEffortOption is the label of the effort select's first option. With no inherited
 // level it never names one: the model's own default differs per model.
-export function defaultEffortOption(inherited: Inherited): string {
-  if (!inherited.value) return "Default (model's own)"
+export function defaultEffortOption(inherited: Inherited, engine?: Engine): string {
+  if (!inherited.value) return ownEffort(engine)
   return `Default — ${effortName(inherited.value)} (from ${sourceName(inherited.source)})`
+}
+
+// ownEffort names the effort of a bot that nothing sets one for.
+function ownEffort(engine: Engine | undefined): string {
+  return onClaudeCode(engine) ? "Default (model's own)" : sourceName("claude-code", engine)
 }
 
 // inheritedFromGlobal is what a bot inherits outside a team: the global values.
@@ -105,7 +114,7 @@ export function chipText(e: Effective, aliases: string[]): string {
 
 // sourceLine names where a member's values come from, for the Members tab: "own", "team
 // default", "team · own" (model from the team, effort its own), and so on.
-export function sourceLine(e: Effective): string {
+export function sourceLine(e: Effective, engine?: Engine): string {
   const word = (s: ModelSource) =>
     s === "bot"
       ? "own"
@@ -115,7 +124,7 @@ export function sourceLine(e: Effective): string {
           ? "environment"
           : s === "global"
             ? "global"
-            : "Claude Code"
+            : engineName(engine)
   const m = word(e.modelSource)
   const f = word(e.effortSource)
   return m === f ? m : `model ${m} · effort ${f}`
@@ -123,23 +132,23 @@ export function sourceLine(e: Effective): string {
 
 // chipLabel is the full description of a bot's values, for the chip's aria-label and
 // tooltip. It names the full model ID when a run reported one, and a mismatch first.
-export function chipLabel(e: Effective, aliases: string[]): string {
-  const name = e.model ? modelName(e.model, aliases) : "Claude Code default"
+export function chipLabel(e: Effective, aliases: string[], engine?: Engine): string {
+  const name = e.model ? modelName(e.model, aliases) : sourceName("claude-code", engine)
   const id = e.modelId && e.modelId !== e.model ? ` (${e.modelId})` : ""
-  const model = `Model ${name}${id}, ${originPhrase(e.modelSource)}.`
+  const model = `Model ${name}${id}, ${originPhrase(e.modelSource, engine)}.`
   const effort = e.effort
-    ? `Requested effort ${e.effort}, ${originPhrase(e.effortSource)}.`
-    : "Effort: Default (model's own)."
+    ? `Requested effort ${e.effort}, ${originPhrase(e.effortSource, engine)}.`
+    : `Effort: ${ownEffort(engine)}.`
   const mismatch = e.modelMismatch && e.modelId ? `Asked for ${name}, ran ${e.modelId}. ` : ""
   return `${mismatch}${model} ${effort}`
 }
 
-function originPhrase(s: ModelSource): string {
+function originPhrase(s: ModelSource, engine: Engine | undefined): string {
   if (s === "bot") return "set on this bot"
   if (s === "team") return "the team's default"
   if (s === "global") return "from global settings"
   if (s === "env") return "from the environment"
-  return "from Claude Code"
+  return `from ${engineName(engine)}`
 }
 
 // postTooltip describes the model and effort that wrote a post, or null for posts that
@@ -147,6 +156,7 @@ function originPhrase(s: ModelSource): string {
 export function postTooltip(
   body: { model?: string; modelId?: string; effort?: string },
   aliases: string[],
+  engine?: Engine,
 ): string | null {
   if (!body.model && !body.modelId && !body.effort) return null
   const parts: string[] = []
@@ -156,7 +166,7 @@ export function postTooltip(
     const id = body.modelId && body.modelId !== body.model && body.model ? ` (${body.modelId})` : ""
     parts.push(`Written with ${name}${id}`)
   } else {
-    parts.push("Written with the Claude Code default model")
+    parts.push(`Written with the ${sourceName("claude-code", engine)} model`)
   }
   if (body.effort) parts.push(`effort ${body.effort}`)
   return parts.join(" · ")

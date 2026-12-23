@@ -50,6 +50,12 @@ type acpTurn struct {
 	act     *activityRecorder
 	// answer is the agent's text since its last tool call: the turn's final text.
 	answer strings.Builder
+	// compacts is set when the engine lists the command "compact".
+	compacts bool
+	// costBefore and cost are the session's cost in US dollars before the turn and now, as the
+	// engine reports it; costKnown is set once costBefore is.
+	costBefore, cost float64
+	costKnown        bool
 }
 
 // runACPTurn runs turn t of bot on engine e. run.SessionID is the engine's session to resume
@@ -125,7 +131,7 @@ func (a *acpTurn) run(ctx context.Context, run *claudeRun, servers []acpServer, 
 		return outcome{}, err
 	}
 	a.recordSpend(ctx, model, usage)
-	return outcome{resultText: a.answer.String()}, nil
+	return outcome{resultText: a.answer.String(), compactIsText: !a.compacts}, nil
 }
 
 // failure is the turn's error for err, in words for the user; stderr is the program's output.
@@ -229,8 +235,8 @@ func acpServers(servers map[string]mcpServer) []acpServer {
 }
 
 // setup resumes the turn's stored session, or starts a new one when there is none or the engine
-// can't resume it. Every setup brings the MCP servers and Handful's instructions again: the
-// engine keeps neither from an earlier process.
+// can't resume it; a compaction runs only on the stored one. Every setup brings the MCP servers
+// and Handful's instructions again: the engine keeps neither from an earlier process.
 func (a *acpTurn) setup(ctx context.Context, run *claudeRun, servers []acpServer, instructions string) (acpSetup, error) {
 	params := map[string]any{"cwd": a.cwd, "mcpServers": servers, "_meta": a.e.setupMeta(instructions)}
 	var res acpSetup
@@ -238,7 +244,7 @@ func (a *acpTurn) setup(ctx context.Context, run *claudeRun, servers []acpServer
 		params["sessionId"] = run.SessionID
 		err := a.conn.call(ctx, "session/resume", params, &res)
 		var ae *acpError
-		if !errors.As(err, &ae) || ae.needsSignIn() {
+		if !errors.As(err, &ae) || ae.needsSignIn() || a.t.Source == core.SourceCompact {
 			a.session = run.SessionID
 			return res, err
 		}
@@ -251,6 +257,7 @@ func (a *acpTurn) setup(ctx context.Context, run *claudeRun, servers []acpServer
 		return acpSetup{}, err
 	}
 	a.session, run.SessionID, run.Resume = res.SessionID, res.SessionID, false
+	a.costKnown = true // a new session has cost nothing
 	return res, a.r.saveSession(ctx, a.key, res.SessionID)
 }
 
@@ -275,7 +282,7 @@ func (a *acpTurn) configure(ctx context.Context, flags runFlags, options []acpOp
 	if flags.effort != "" {
 		updated, reason, err := a.setOption(ctx, a.e.effortOption, flags.effort, options)
 		if err == nil && reason != "" {
-			err = fmt.Errorf("%s couldn't use effort `%s` (%s): %s", a.e.name, flags.effort, sourcePhrase(core.SourceBot), reason)
+			err = fmt.Errorf("%s couldn't use effort `%s` (%s): %s", a.e.name, flags.effort, sourcePhrase(core.SourceBot, a.e.name), reason)
 		}
 		if err != nil {
 			return "", outcome{}, err
@@ -334,13 +341,13 @@ func optionValue(options []acpOption, id string) string {
 	return ""
 }
 
-// acpUsage is the token use that a prompt's response reports.
+// acpUsage is the token use that a prompt's response reports. Its thoughtTokens are part of
+// outputTokens.
 type acpUsage struct {
 	InputTokens       int64 `json:"inputTokens"`
 	OutputTokens      int64 `json:"outputTokens"`
 	CachedReadTokens  int64 `json:"cachedReadTokens"`
 	CachedWriteTokens int64 `json:"cachedWriteTokens"`
-	ThoughtTokens     int64 `json:"thoughtTokens"`
 }
 
 // prompt sends the turn's message and waits for the engine to finish it. A stop sends
@@ -348,7 +355,7 @@ type acpUsage struct {
 func (a *acpTurn) prompt(ctx context.Context, run *claudeRun) (*acpUsage, error) {
 	blocks := []map[string]string{{"type": "text", "text": run.Prompt}}
 	if run.Command != "" {
-		blocks = append(blocks, map[string]string{"type": "text", "text": run.Command})
+		blocks = append(blocks, map[string]string{"type": "text", "text": a.e.skillCommand(run.Command)})
 	}
 	a.conn.onCancel = func() {
 		if err := a.conn.notify("session/cancel", map[string]string{"sessionId": a.session}); err != nil {
@@ -363,8 +370,7 @@ func (a *acpTurn) prompt(ctx context.Context, run *claudeRun) (*acpUsage, error)
 	return res.Usage, err
 }
 
-// recordSpend records the turn's tokens under model. The engine reports no cost, so none is
-// recorded.
+// recordSpend records the turn's tokens under model, and its cost when the engine reports one.
 func (a *acpTurn) recordSpend(ctx context.Context, model string, u *acpUsage) {
 	if u == nil {
 		return
@@ -373,8 +379,9 @@ func (a *acpTurn) recordSpend(ctx context.Context, model string, u *acpUsage) {
 		model = a.e.name
 	}
 	spend := core.TurnSpend{Models: map[string]core.ModelSpend{model: {
-		InputTokens: u.InputTokens, OutputTokens: u.OutputTokens + u.ThoughtTokens,
+		InputTokens: u.InputTokens, OutputTokens: u.OutputTokens,
 		CacheReadTokens: u.CachedReadTokens, CacheWriteTokens: u.CachedWriteTokens,
+		CostUSD: max(0, a.cost-a.costBefore),
 	}}}
 	if err := a.r.svc.RecordTurnSpend(context.WithoutCancel(ctx), a.bot.ID, a.t.ID, spend); err != nil {
 		a.r.log.Error("record turn spend", "turn", a.t.ID, "err", err)
@@ -461,7 +468,8 @@ func (tc acpToolCall) handfuls() bool {
 	return strings.HasPrefix(tc.Name, "mcp_"+mcpServerName+"_")
 }
 
-// update records a session update: the agent's text, and its tool calls as activity rows.
+// update records a session update: the agent's text, its tool calls as activity rows, the commands
+// it lists and the session's cost.
 func (a *acpTurn) update(ctx context.Context, params json.RawMessage) {
 	var p struct {
 		Update json.RawMessage `json:"update"`
@@ -472,8 +480,15 @@ func (a *acpTurn) update(ctx context.Context, params json.RawMessage) {
 	if json.Unmarshal(params, &p) != nil || json.Unmarshal(p.Update, &u) != nil {
 		return
 	}
-	if u.SessionUpdate == "agent_message_chunk" {
+	switch u.SessionUpdate {
+	case "agent_message_chunk":
 		a.answerChunk(p.Update)
+		return
+	case "available_commands_update":
+		a.commands(p.Update)
+		return
+	case "usage_update":
+		a.sessionCost(p.Update)
 		return
 	}
 	var tc acpToolCall
@@ -496,6 +511,42 @@ func (a *acpTurn) answerChunk(update json.RawMessage) {
 	}
 	if json.Unmarshal(update, &u) == nil && u.Content.Type == "text" {
 		a.answer.WriteString(u.Content.Text)
+	}
+}
+
+// commands records whether the commands that update lists hold "compact".
+func (a *acpTurn) commands(update json.RawMessage) {
+	var u struct {
+		Commands []struct {
+			Name string `json:"name"`
+		} `json:"availableCommands"`
+	}
+	if json.Unmarshal(update, &u) != nil {
+		return
+	}
+	a.compacts = false
+	for _, c := range u.Commands {
+		a.compacts = a.compacts || c.Name == "compact"
+	}
+	a.r.noteCompacts(a.bot.Engine, a.compacts)
+}
+
+// sessionCost records the cost that a usage_update reports: that of the whole session so far. For
+// a resumed session, the first report is taken as the cost before the turn, so a turn never
+// counts what earlier turns cost.
+func (a *acpTurn) sessionCost(update json.RawMessage) {
+	var u struct {
+		Cost *struct {
+			Amount   float64 `json:"amount"`
+			Currency string  `json:"currency"`
+		} `json:"cost"`
+	}
+	if json.Unmarshal(update, &u) != nil || u.Cost == nil || u.Cost.Currency != "USD" {
+		return
+	}
+	a.cost = u.Cost.Amount
+	if !a.costKnown {
+		a.costBefore, a.costKnown = a.cost, true
 	}
 }
 

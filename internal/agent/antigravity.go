@@ -30,10 +30,17 @@ type acpEngine struct {
 	// modelOption and effortOption are the ids of the session config options of the model and
 	// the effort.
 	modelOption, effortOption string
+	// skillPrefix starts the command that runs a skill, where the user types "/".
+	skillPrefix string
 	// notFound, signedOut and modeNotPinned are the turn's failure texts: %s is the program,
 	// home and the engine's own text, and the reported mode.
 	notFound, signedOut, modeNotPinned string
 	prompt                             enginePrompt
+}
+
+// skillCommand is the user's "/<skill> <text>" in the form that runs the skill on e.
+func (e acpEngine) skillCommand(command string) string {
+	return e.skillPrefix + strings.TrimPrefix(command, "/")
 }
 
 // acpEngines are the engines that run over ACP, by engine id.
@@ -66,6 +73,7 @@ var antigravity = acpEngine{
 	mode:          "default",
 	modelOption:   "model",
 	effortOption:  "thought_level",
+	skillPrefix:   "/",
 	notFound:      "Antigravity is not installed: Handful could not find the program '%s'. Install the Antigravity CLI, sign in to it in a terminal, then try again, or switch this bot's engine in its Settings.",
 	signedOut:     "This bot is not signed in to Antigravity. Run agy in a terminal and sign in, then try again. With a Gemini API key, set modelProvider to gemini in %s/antigravity-cli/settings.json and set GEMINI_API_KEY in the environment that starts Handful. Antigravity said: %s",
 	modeNotPinned: "Handful stopped this turn: Antigravity did not start in a mode that asks you before it changes files or uses the network. Antigravity reported mode '%s'.",

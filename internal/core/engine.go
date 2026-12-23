@@ -22,6 +22,10 @@ func EngineName(engine string) string {
 	return map[string]string{EngineClaude: "Claude Code", EngineCodex: "Codex", EngineAntigravity: "Antigravity"}[engine]
 }
 
+// OnClaudeCode reports whether engine, as stored on a bot or a member, is Claude Code: the default
+// models and efforts and the usage limit of the Claude plan hold only for its turns.
+func OnClaudeCode(engine string) bool { return engine == "" || engine == EngineClaude }
+
 // validEngine returns engine, with "" as Claude Code, or an error that names
 // an unknown value.
 func validEngine(engine string) (string, error) {
@@ -44,6 +48,11 @@ func engineOf(ctx context.Context, q *db.Queries, id string) (string, error) {
 		return "", fmt.Errorf("get the engine of bot %s: %w", id, err)
 	}
 	return engine, nil
+}
+
+// BotEngine returns the engine that bot id runs on.
+func (s *Service) BotEngine(ctx context.Context, id string) (string, error) {
+	return engineOf(ctx, s.q, id)
 }
 
 // engines maps each bot to its engine; rooms and teams are not in it.

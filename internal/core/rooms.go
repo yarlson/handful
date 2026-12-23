@@ -34,6 +34,7 @@ type Member struct {
 	Name   string `json:"name"`
 	Model  string `json:"-"` // the bot's own model, for Resolve
 	Effort string `json:"-"` // the bot's own effort, for Resolve
+	Engine string `json:"engine,omitempty"`
 	// Effective is the member's model and effort in the room; the API fills it.
 	Effective *Effective `json:"effective,omitempty"`
 }
@@ -192,7 +193,7 @@ func (s *Service) validMembers(ctx context.Context, ids []string) ([]Member, err
 		if b.IsRoom() {
 			return nil, invalid("a room cannot be a member of a room")
 		}
-		members = append(members, Member{ID: b.ID, Name: b.Name, Model: b.Model, Effort: b.Effort})
+		members = append(members, Member{ID: b.ID, Name: b.Name, Model: b.Model, Effort: b.Effort, Engine: b.Engine})
 	}
 	if len(members) == 0 {
 		return nil, invalid("a room needs at least 1 member bot")
@@ -228,7 +229,7 @@ func (s *Service) RoomSeats(ctx context.Context, roomID string) ([]RoomSeat, err
 	}
 	out := make([]RoomSeat, len(rows))
 	for i, r := range rows {
-		out[i] = RoomSeat{ID: r.BotID, Name: r.Name, Model: r.Model, Effort: r.Effort, ClaudeSessionID: r.ClaudeSessionID, LastSeenSeq: r.LastSeenSeq}
+		out[i] = RoomSeat{ID: r.BotID, Name: r.Name, Model: r.Model, Effort: r.Effort, Engine: r.Engine, ClaudeSessionID: r.ClaudeSessionID, LastSeenSeq: r.LastSeenSeq}
 	}
 	return out, nil
 }

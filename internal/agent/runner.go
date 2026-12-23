@@ -79,7 +79,10 @@ type Runner struct {
 	wg       sync.WaitGroup
 	done     chan struct{}
 
-	// After a usage limit, dispatch starts no turn until resume fires.
+	// compacts holds the engines whose latest session listed the command "compact"; guarded by mu.
+	compacts map[string]bool
+
+	// After a Claude usage limit, dispatch starts no turn of a Claude Code bot until resume fires.
 	pausedUntil   time.Time       // guarded by mu; zero when not paused
 	runDone       <-chan struct{} // guarded by mu; Run's context's Done, closed when the server stops
 	resume        *time.Timer     // Run receives from it and ends the pause
@@ -140,7 +143,7 @@ func NewRunner(svc *core.Service, cfg Config, log *slog.Logger) *Runner {
 	resume := time.NewTimer(0)
 	resume.Stop()
 	return &Runner{
-		svc: svc, cfg: cfg, tokens: newTokenRegistry(log), oauth: newSignIns(), log: log, outputTimeout: turnOutputTimeout, stopWait: 15 * time.Second, running: make(map[string]runningTurn), held: make(map[string]int), sessions: make(map[sessionKey]*session), models: make(map[sessionKey]modelReport), done: make(chan struct{}, 1),
+		svc: svc, cfg: cfg, tokens: newTokenRegistry(log), oauth: newSignIns(), log: log, outputTimeout: turnOutputTimeout, stopWait: 15 * time.Second, running: make(map[string]runningTurn), held: make(map[string]int), sessions: make(map[sessionKey]*session), models: make(map[sessionKey]modelReport), compacts: make(map[string]bool), done: make(chan struct{}, 1),
 		resume: resume, maxLimitPause: limitPauseMax, publish: svc.PublishState, environ: os.Environ,
 		// The prompt cache lives 1 hour after its last read; the compaction goes at 90% of that.
 		idle: make(map[sessionKey]*idlePlan), now: time.Now, after: time.After, idleMinContext: 100_000, idleDelay: 54 * time.Minute, idleGrace: time.Minute,
@@ -188,7 +191,7 @@ func (r *Runner) settleItems(ctx context.Context) {
 }
 
 // leadState is what the decision clock needs to know of the leads: whether
-// turns wait for a usage limit, and which bots run a turn. It copies the
+// turns of Claude Code bots wait for a usage limit, and which bots run a turn. It copies the
 // busy bots under r.mu, so SettleItems never takes r.mu inside a database
 // transaction, the reverse of dispatch's order.
 func (r *Runner) leadState() core.LeadState {
@@ -484,10 +487,10 @@ const dispatchPage = 100
 
 // dispatch starts the queued turns that may start, until MaxParallel runs are active. It reads
 // the whole queue a page at a time, the leads' board turns first, so a busy bot's many turns
-// never hide an idle bot's. It starts none after a usage limit, or while the server drains for
-// an update; the turns stay queued, and leaving drain mode signals TurnsReady.
+// never hide an idle bot's. It starts none while the server drains for an update; the turns stay
+// queued, and leaving drain mode signals TurnsReady.
 func (r *Runner) dispatch(ctx context.Context) {
-	if draining, _ := r.svc.Draining(); draining || ctx.Err() != nil || !r.PausedUntil().IsZero() {
+	if draining, _ := r.svc.Draining(); draining || ctx.Err() != nil {
 		return
 	}
 	// held holds the bots with a queued turn that may not start now; their event runs wait
@@ -582,7 +585,7 @@ func (r *Runner) startLocked(ctx context.Context, t core.Turn) {
 
 // mayStartLocked reports whether turn t may start now. r.mu is held.
 func (r *Runner) mayStartLocked(ctx context.Context, t core.Turn) bool {
-	if r.held[t.BotID] > 0 || r.held[t.RoomID] > 0 {
+	if r.held[t.BotID] > 0 || r.held[t.RoomID] > 0 || r.usageLimitHoldsLocked(ctx, t.BotID) {
 		return false
 	}
 	if r.waitsForBotOrRoomLocked(t) {
@@ -606,6 +609,20 @@ func (r *Runner) mayStartLocked(ctx context.Context, t core.Turn) bool {
 		r.log.Error("check the goal of a turn", "turn", t.ID, "goal", t.GoalID, "err", err)
 	}
 	return ok
+}
+
+// usageLimitHoldsLocked reports whether the bot's turns wait for the reset of a Claude usage
+// limit: those of the bots on Claude Code do. r.mu is held.
+func (r *Runner) usageLimitHoldsLocked(ctx context.Context, botID string) bool {
+	if r.pausedUntil.IsZero() {
+		return false
+	}
+	engine, err := r.svc.BotEngine(ctx, botID)
+	if err != nil {
+		r.log.Error("check the usage limit of a turn's bot", "bot", botID, "err", err)
+		return true
+	}
+	return core.OnClaudeCode(engine)
 }
 
 // waitsForBotOrRoomLocked reports whether turn t waits for its bot or its room. r.mu is held.
@@ -657,7 +674,9 @@ type outcome struct {
 	exitErr     error
 	stderr      string
 
-	modelNotFound bool  // Claude Code could not run the requested model
+	compactIsText bool // the engine does not list /compact as a command, so it reads it as text
+
+	modelNotFound bool  // the engine could not run the requested model
 	authFailed    bool  // Claude Code found no valid login
 	usageLimit    bool  // Claude Code reported the usage_limit_reached API error
 	limitResetsAt int64 // Unix seconds when the usage limit resets; 0 when not reported
@@ -684,9 +703,9 @@ func (o *outcome) noteAPIError(ev streamEvent) {
 
 // hitUsageLimit reports whether the result failed on a usage limit. The
 // message text is the check when Claude Code sends no api_error, which it
-// marks as internal.
+// marks as internal. A refused model is no usage limit, whatever its engine says of it.
 func (o outcome) hitUsageLimit() bool {
-	return o.resultError && (o.usageLimit || strings.HasPrefix(o.resultText, usageLimitPrefix))
+	return o.resultError && !o.modelNotFound && (o.usageLimit || strings.HasPrefix(o.resultText, usageLimitPrefix))
 }
 
 func (o outcome) errorText() string {
@@ -705,20 +724,12 @@ func (o outcome) sessionMissing() bool {
 	return strings.Contains(o.resultText+o.stderr, "No conversation found")
 }
 
-// engineReady refuses turn t of a bot on an engine that Handful can't run yet, or that can't run
-// that kind of turn yet.
-func engineReady(bot core.Bot, t core.Turn) error {
-	if bot.Engine == core.EngineClaude {
+// engineReady refuses the turns of a bot on an engine that Handful can't run yet.
+func engineReady(bot core.Bot) error {
+	if _, ok := acpEngines[bot.Engine]; ok || bot.Engine == core.EngineClaude {
 		return nil
 	}
-	name := core.EngineName(bot.Engine)
-	if _, ok := acpEngines[bot.Engine]; !ok {
-		return fmt.Errorf("%s runs on %s, which Handful can't run yet; switch its engine to Claude Code in its Settings tab", bot.Name, name)
-	}
-	if t.Source == core.SourceCompact {
-		return fmt.Errorf("/compact is not available for a bot on %s yet", name)
-	}
-	return nil
+	return fmt.Errorf("%s runs on %s, which Handful can't run yet; switch its engine to Claude Code in its Settings tab", bot.Name, core.EngineName(bot.Engine))
 }
 
 func (r *Runner) execute(ctx context.Context, t core.Turn) {
@@ -740,12 +751,14 @@ func (r *Runner) execute(ctx context.Context, t core.Turn) {
 
 	bot, err := r.svc.GetBot(ctx, t.BotID)
 	if err == nil {
-		err = engineReady(bot, t)
+		err = engineReady(bot)
 	}
 	if err != nil {
 		fail(err)
 		return
 	}
+	// Approval waits run in the MCP session, which outlives the turn; end them with it.
+	defer r.svc.ExpireTurnApprovals(t.ID)
 	if t.Source == core.SourceCompact {
 		status, errText = r.compact(ctx, bot, t, transcript, fail)
 		return
@@ -755,9 +768,6 @@ func (r *Runner) execute(ctx context.Context, t core.Turn) {
 		fail(err)
 		return
 	}
-	// Approval waits run in the MCP session, which outlives the turn; end them with it.
-	defer r.svc.ExpireTurnApprovals(t.ID)
-
 	out, err := r.runOnEngine(ctx, bot, t, &run)
 	switch {
 	case ctx.Err() != nil:
@@ -1315,7 +1325,7 @@ func (r *Runner) otherTeams(ctx context.Context, room core.Bot) ([]core.Bot, err
 	return teams, nil
 }
 
-// compact runs Claude Code's /compact on the bot's session (its seat's session
+// compact runs the engine's /compact on the bot's session (its seat's session
 // for a room turn) and records the result. It returns the turn status and error.
 func (r *Runner) compact(ctx context.Context, bot core.Bot, t core.Turn, transcript string, fail func(error)) (string, string) {
 	bg := context.WithoutCancel(ctx)
@@ -1347,7 +1357,7 @@ func (r *Runner) compact(ctx context.Context, bot core.Bot, t core.Turn, transcr
 	return r.compactResult(bg, bot, t, who, out, err, note, fail)
 }
 
-// compactSession is the Claude session that /compact runs on: the bot's
+// compactSession is the engine's session that /compact runs on: the bot's
 // own, or its seat's in a room; "" when there is none yet.
 func (r *Runner) compactSession(ctx context.Context, bot core.Bot, roomID string) (string, error) {
 	if roomID == "" {
@@ -1383,6 +1393,10 @@ func (r *Runner) compactResult(ctx context.Context, bot core.Bot, t core.Turn, w
 		fail(errors.New(out.errorText()))
 		return "failed", out.errorText()
 	}
+	if out.compactIsText {
+		note(who + compactAsText(core.EngineName(bot.Engine), out.resultText))
+		return "done", ""
+	}
 	text := who + compactedText(out.compacted)
 	note(strings.ToUpper(text[:1]) + text[1:])
 	return "done", ""
@@ -1397,12 +1411,29 @@ func compactedText(c *compactMetadata) string {
 	return fmt.Sprintf("context compacted from %s to %s tokens. Earlier messages stay visible here.", kTokens(c.PreTokens), kTokens(c.PostTokens))
 }
 
+// compactAsText tells the user that the engine read /compact as a message, and what it answered.
+func compactAsText(engine, answer string) string {
+	text := engine + " does not list /compact as a command, so it read it as a message and the context was not compacted."
+	if answer = strings.TrimSpace(answer); answer != "" {
+		text += " It answered: " + truncate(answer, 300)
+	}
+	return text
+}
+
 // runCompact sends /compact to the session's process, which starts with the
-// model and effort of the session's turns when none runs.
+// model and effort of the session's turns when none runs. An ACP engine runs it
+// as a command only when it is the whole message.
 func (r *Runner) runCompact(ctx context.Context, bot core.Bot, t core.Turn, sessionID string) (outcome, error) {
 	flags, err := r.runSettings(ctx, bot, t)
 	if err != nil {
 		return outcome{}, err
+	}
+	if e, ok := acpEngines[bot.Engine]; ok {
+		out, err := r.runACPTurn(ctx, e, bot, t, &claudeRun{Prompt: "/compact", SessionID: sessionID, Resume: true, Flags: flags})
+		if out.modelNotFound {
+			out.resultText = modelFailureText(e.name, flags, out)
+		}
+		return out, err
 	}
 	return r.sendCommand(ctx, turnKey(bot.ID, t), bot, t, "/compact", "", flags, func(string) (processStart, error) {
 		args, err := compactArgs(sessionID, flags.model, flags.effort, r.svc.DataDir())

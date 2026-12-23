@@ -158,7 +158,7 @@ test("Idle compaction is a switch, on by default, with its help text", () => {
   assert.include(html, 'aria-checked="true"')
   assert.include(
     html,
-    "Compacts a bot&#x27;s session of 100k tokens or more when it has waited 54 minutes for its next turn, before the prompt cache expires. The next turn then starts from the summary.",
+    "Compacts a Claude Code bot&#x27;s session of 100k tokens or more when it has waited 54 minutes for its next turn, before the prompt cache expires. The next turn then starts from the summary.",
   )
   assert.notInclude(html, "Restart required")
 })

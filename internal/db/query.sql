@@ -441,14 +441,15 @@ ON CONFLICT (room_id, bot_id) DO NOTHING;
 DELETE FROM room_members WHERE room_id = ? AND bot_id = ?;
 
 -- name: ListRoomMembers :many
-SELECT rm.room_id, rm.bot_id, rm.claude_session_id, rm.last_seen_seq, b.name, b.model, b.effort
-FROM room_members rm JOIN bots b ON b.id = rm.bot_id
+SELECT rm.room_id, rm.bot_id, rm.claude_session_id, rm.last_seen_seq, b.name, b.model, b.effort,
+  CAST(COALESCE(e.engine, 'claude') AS TEXT) AS engine
+FROM room_members rm JOIN bots b ON b.id = rm.bot_id LEFT JOIN bot_engines e ON e.bot_id = b.id
 WHERE rm.room_id = ?
 ORDER BY b.position, b.created_at, b.rowid;
 
 -- name: ListAllRoomMembers :many
-SELECT rm.room_id, rm.bot_id, b.name, b.model, b.effort
-FROM room_members rm JOIN bots b ON b.id = rm.bot_id
+SELECT rm.room_id, rm.bot_id, b.name, b.model, b.effort, CAST(COALESCE(e.engine, 'claude') AS TEXT) AS engine
+FROM room_members rm JOIN bots b ON b.id = rm.bot_id LEFT JOIN bot_engines e ON e.bot_id = b.id
 ORDER BY b.position, b.created_at, b.rowid;
 
 -- name: ListRoomsOfBot :many
@@ -1047,10 +1048,13 @@ INSERT INTO turn_model_spend (turn_id, model, input_tokens, output_tokens, cache
 VALUES (?, ?, ?, ?, ?, ?, ?);
 
 -- name: SpendByBot :many
--- Each bot's cost and helpers in the turns recorded from since (ms), the largest cost first.
-SELECT bot_id, CAST(SUM(cost_usd) AS REAL) AS cost_usd, CAST(SUM(helpers) AS INTEGER) AS helpers
-FROM turn_spend WHERE recorded_at >= sqlc.arg(since)
-GROUP BY bot_id ORDER BY 2 DESC, bot_id;
+-- Each bot's cost, helpers and tokens in the turns recorded from since (ms), the largest cost
+-- first, and the most tokens first among equal costs.
+SELECT s.bot_id, CAST(SUM(s.cost_usd) AS REAL) AS cost_usd, CAST(SUM(s.helpers) AS INTEGER) AS helpers,
+  CAST(COALESCE(SUM((SELECT SUM(m.input_tokens + m.output_tokens + m.cache_read_tokens + m.cache_write_tokens)
+    FROM turn_model_spend m WHERE m.turn_id = s.turn_id)), 0) AS INTEGER) AS tokens
+FROM turn_spend s WHERE s.recorded_at >= sqlc.arg(since)
+GROUP BY s.bot_id ORDER BY 2 DESC, 4 DESC, s.bot_id;
 
 -- name: SetPlanWindow :exec
 INSERT INTO plan_windows (name, status, utilization, resets_at, surpassed_threshold, received_at)

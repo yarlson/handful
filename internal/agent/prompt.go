@@ -313,9 +313,9 @@ func teamSection(pc promptContext) string {
 }
 
 // memberModel returns the model and the effort of member m's turns in team, or "default"
-// for each that Claude Code's own default sets.
+// for each that its engine's own default sets.
 func memberModel(m core.Member, team *core.Team, d core.Defaults) (string, string) {
-	e := core.Resolve(core.Bot{Model: m.Model, Effort: m.Effort}, team, d)
+	e := core.Resolve(core.Bot{Engine: m.Engine, Model: m.Model, Effort: m.Effort}, team, d)
 	return firstNonEmpty(e.Model, "default"), firstNonEmpty(e.Effort, "default")
 }
 

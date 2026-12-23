@@ -372,6 +372,7 @@ func TestSettingsResolveModelAndEffortSeparatelyByTurnPlace(t *testing.T) {
 		{"team fills both gaps", [2]string{"opus", "high"}, core.Bot{}, team, want{"sonnet", "medium", core.SourceTeam, core.SourceTeam}, "sonnet", "medium"},
 		{"own model, team effort", [2]string{"opus", "high"}, core.Bot{Model: "haiku"}, team, want{"haiku", "medium", core.SourceBot, core.SourceTeam}, "haiku", "medium"},
 		{"own both in team", [2]string{}, core.Bot{Model: "claude-opus-5-5", Effort: "low"}, team, want{"claude-opus-5-5", "low", core.SourceBot, core.SourceBot}, "claude-opus-5-5", "low"},
+		{"Antigravity bot takes no default", [2]string{"opus", "high"}, core.Bot{Engine: core.EngineAntigravity}, team, want{"", "", core.SourceClaudeCode, core.SourceClaudeCode}, "", ""},
 	}
 	for _, c := range cases {
 		h := newHarnessWith(t, "reply", c.global[0], c.global[1])
@@ -547,9 +548,17 @@ func TestModelFailureNamesAnInheritedSourceAndOrganizationLimits(t *testing.T) {
 
 func TestSourcePhrasesNameEachSource(t *testing.T) {
 	t.Parallel()
-	for source, want := range map[string]string{core.SourceBot: "set on this bot", core.SourceTeam: "the team's default", core.SourceGlobal: "the global setting", core.SourceEnv: "from the environment", core.SourceClaudeCode: "Claude Code's default"} {
-		if got := sourcePhrase(source); got != want {
-			t.Errorf("sourcePhrase(%s) = %q; want %q", source, got, want)
+	for _, c := range []struct{ source, engine, want string }{
+		{core.SourceBot, "Claude Code", "set on this bot"},
+		{core.SourceTeam, "Claude Code", "the team's default"},
+		{core.SourceGlobal, "Claude Code", "the global setting"},
+		{core.SourceEnv, "Claude Code", "from the environment"},
+		{core.SourceClaudeCode, "Claude Code", "Claude Code's default"},
+		{core.SourceClaudeCode, "Codex", "Codex's default"},
+		{core.SourceClaudeCode, "Antigravity", "Antigravity's default"},
+	} {
+		if got := sourcePhrase(c.source, c.engine); got != c.want {
+			t.Errorf("sourcePhrase(%s, %s) = %q; want %q", c.source, c.engine, got, c.want)
 		}
 	}
 }

@@ -38,18 +38,13 @@ type runFlags struct {
 // Bot outside a room; only a team has defaults) and checks the values that
 // Handful passes again, since a stored value may break a newer rule.
 func (r *Runner) settings(bot, room core.Bot) (runFlags, error) {
-	team, defaults := room.Team, r.svc.Defaults()
-	if _, acp := acpEngines[bot.Engine]; acp {
-		// The defaults name Claude models, so a bot on another engine runs on its own values only.
-		team, defaults = nil, core.Defaults{}
-	}
-	e := core.Resolve(bot, team, defaults)
+	e, engine := core.Resolve(bot, room.Team, r.svc.Defaults()), core.EngineName(bot.Engine)
 	f := runFlags{model: passedValue(e.Model, e.ModelSource), effort: passedValue(e.Effort, e.EffortSource), modelSource: e.ModelSource, post: core.PostMeta{Model: e.Model, Effort: e.Effort}}
 	if _, err := core.NormalizeModel(f.model); err != nil {
-		return runFlags{}, fmt.Errorf("the model %q (%s) can't be used: %s Change it in Settings", f.model, sourcePhrase(e.ModelSource), reasonOf(err))
+		return runFlags{}, fmt.Errorf("the model %q (%s) can't be used: %s Change it in Settings", f.model, sourcePhrase(e.ModelSource, engine), reasonOf(err))
 	}
 	if _, err := core.NormalizeEffort(f.effort); err != nil {
-		return runFlags{}, fmt.Errorf("the effort %q (%s) can't be used: %s Change it in Settings", f.effort, sourcePhrase(e.EffortSource), reasonOf(err))
+		return runFlags{}, fmt.Errorf("the effort %q (%s) can't be used: %s Change it in Settings", f.effort, sourcePhrase(e.EffortSource, engine), reasonOf(err))
 	}
 	return f, nil
 }
@@ -136,6 +131,27 @@ type modelReport struct {
 	mismatch  bool
 }
 
+// OffersCompact reports whether the chat menu offers /compact for the bots on engine. Antigravity
+// lists the commands of each session; its bots get /compact while the latest list since handful
+// started holds it.
+func (r *Runner) OffersCompact(engine string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return engine != core.EngineAntigravity || r.compacts[engine]
+}
+
+// noteCompacts records whether engine lists the command "compact", and refreshes the UI when that
+// changed.
+func (r *Runner) noteCompacts(engine string, listed bool) {
+	r.mu.Lock()
+	changed := r.compacts[engine] != listed
+	r.compacts[engine] = listed
+	r.mu.Unlock()
+	if changed {
+		r.svc.PublishBots()
+	}
+}
+
 // ModelReport returns the model ID that Claude Code last reported running
 // for the bot's chat (roomID "") or its seat in a room since handful started,
 // and whether it differs from the requested model. id is "" before a run.
@@ -187,7 +203,7 @@ func (r *Runner) noteModel(ctx context.Context, key sessionKey, botName, turnID 
 
 // mismatchText is the notice that engine ran the model reported in place of the one flags asked for.
 func mismatchText(engine string, flags runFlags, reported string) string {
-	return fmt.Sprintf("Asked for `%s` (%s), %s ran `%s`. Check the model in Settings.", flags.model, sourcePhrase(flags.modelSource), engine, reported)
+	return fmt.Sprintf("Asked for `%s` (%s), %s ran `%s`. Check the model in Settings.", flags.model, sourcePhrase(flags.modelSource, engine), engine, reported)
 }
 
 // modelEntry writes a notice about the bot's model to its chat, or to the
@@ -214,16 +230,21 @@ func (o outcome) modelRejected() bool {
 // not retried: the next one runs when the user writes again, after changing
 // the setting.
 func (r *Runner) noteModelFailure(ctx context.Context, key sessionKey, bot core.Bot, turnID string, flags runFlags, out outcome) {
-	reason, engine := firstLine(out.errorText()), core.EngineName(bot.Engine)
-	text := fmt.Sprintf("%s couldn't run model `%s` (%s): %s", engine, flags.model, sourcePhrase(flags.modelSource), reason)
+	r.svc.SetModelAttention(key.botID, true)
+	r.modelEntry(ctx, key, bot.Name, turnID, "model-error", modelFailureText(core.EngineName(bot.Engine), flags, out))
+}
+
+// modelFailureText says that engine could not run the model flags asked for, and why.
+func modelFailureText(engine string, flags runFlags, out outcome) string {
+	reason := firstLine(out.errorText())
+	text := fmt.Sprintf("%s couldn't run model `%s` (%s): %s", engine, flags.model, sourcePhrase(flags.modelSource, engine), reason)
 	if flags.model == "" {
-		text = fmt.Sprintf("%s couldn't run its model (%s): %s", engine, sourcePhrase(flags.modelSource), reason)
+		text = fmt.Sprintf("%s couldn't run its model (%s): %s", engine, sourcePhrase(flags.modelSource, engine), reason)
 	}
 	if strings.Contains(strings.ToLower(out.resultText+out.stderr), "organization") {
 		text += " Your organization's settings may limit which models you can use."
 	}
-	r.svc.SetModelAttention(key.botID, true)
-	r.modelEntry(ctx, key, bot.Name, turnID, "model-error", text)
+	return text
 }
 
 func firstLine(s string) string {
@@ -231,8 +252,8 @@ func firstLine(s string) string {
 	return line
 }
 
-// sourcePhrase names where a model or effort comes from, in a message.
-func sourcePhrase(source string) string {
+// sourcePhrase names where a model or effort of a bot on engine comes from, in a message.
+func sourcePhrase(source, engine string) string {
 	switch source {
 	case core.SourceBot:
 		return "set on this bot"
@@ -243,5 +264,5 @@ func sourcePhrase(source string) string {
 	case core.SourceEnv:
 		return "from the environment"
 	}
-	return "Claude Code's default"
+	return engine + "'s default"
 }

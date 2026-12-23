@@ -109,3 +109,44 @@ test("a member's chip names the member in its label only", () => {
   )
   assert.notInclude(html, ">Triage")
 })
+
+test("a bot on Codex or Antigravity picks its engine's default or a custom ID, with no Claude value", () => {
+  for (const [engine, name, example] of [
+    ["codex", "Codex", "gpt-5"],
+    ["antigravity", "Antigravity", "gemini-4-hydrogen"],
+  ] as const) {
+    const fields = (model: string, effort: string) =>
+      renderToStaticMarkup(
+        <ModelEffortFields
+          id="bot"
+          engine={engine}
+          model={model}
+          effort={effort}
+          onModel={() => {}}
+          onEffort={() => {}}
+          inherited={{ model: { value: "sonnet", source: "config" }, effort: { value: "high", source: "flag" } }}
+          defaults={null}
+        />,
+      )
+    const unset = fields("", "")
+    assert.equal(unset.split(`>${name} default</span>`).length - 1, 2)
+    assert.include(unset, ">Not every model has every level.</p>")
+    assert.notMatch(unset, /Sonnet|High|Claude|Change the defaults/)
+    // An alias is a Claude model, so here it is only a custom ID.
+    const custom = fields("opus", "max")
+    assert.include(custom, ">Custom model ID…</span>")
+    assert.include(custom, `placeholder="${example}"`)
+    assert.notInclude(custom, "nearest lower")
+  }
+})
+
+test("a chip names the engine whose default applies", () => {
+  const html = renderToStaticMarkup(
+    <ModelChip
+      effective={{ model: "", modelSource: "claude-code", effort: "", effortSource: "claude-code" }}
+      engine="codex"
+      aliases={FALLBACK_ALIASES}
+    />,
+  )
+  assert.include(html, 'aria-label="Model Codex default, from Codex. Effort: Codex default."')
+})

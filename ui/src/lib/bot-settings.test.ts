@@ -1,6 +1,15 @@
 import { assert, test } from "vitest"
 import type { Bot } from "./api"
-import { draftOf, leadEdit, rebase, reviewerCandidates, savePlan, unsaved, type BotDraft } from "./bot-settings"
+import {
+  draftOf,
+  leadEdit,
+  rebase,
+  reviewerCandidates,
+  savePlan,
+  unsaved,
+  type BotDraft,
+  withEngine,
+} from "./bot-settings"
 
 const bot: Bot = {
   id: "bot-ana",
@@ -125,6 +134,15 @@ test("Save sends a changed colour, and never an empty one", () => {
 test("Save sends a changed engine", () => {
   const saved = draftOf(bot)
   assert.deepEqual(savePlan({ ...saved, engine: "codex" }, saved, false), { bot: { engine: "codex" } })
+})
+
+test("another engine starts at its default model, and the saved engine gets its saved model back", () => {
+  const saved = draftOf({ ...bot, engine: "claude", model: "opus", effort: "max" })
+  const codex = withEngine({ ...saved, name: "Ana 2" }, saved, "codex")
+  assert.deepEqual(codex, { ...saved, name: "Ana 2", engine: "codex", model: "" })
+  const typed = { ...codex, model: "gpt-5" }
+  assert.equal(withEngine(typed, saved, "antigravity").model, "")
+  assert.deepEqual(withEngine(typed, saved, "claude"), { ...saved, name: "Ana 2" })
 })
 
 test("Save sends a room's name and purpose only", () => {

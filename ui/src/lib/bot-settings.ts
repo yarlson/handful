@@ -71,6 +71,12 @@ export function leadEdit(team: TeamDraft, leadId: string): Partial<TeamDraft> {
   return leadId === team.reviewerId ? { leadId, reviewerId: "" } : { leadId }
 }
 
+// withEngine is the draft after the user picks an engine. A model belongs to one engine, so
+// another engine starts at its default, and the saved engine gets its saved model back.
+export function withEngine(draft: BotDraft, saved: BotDraft, engine: Engine): BotDraft {
+  return { ...draft, engine, model: engine === saved.engine ? saved.model : "" }
+}
+
 function botFields({ name, instructions, model, effort, hue, engine }: BotDraft): BotFields {
   return { name, instructions, model, effort, hue, engine }
 }

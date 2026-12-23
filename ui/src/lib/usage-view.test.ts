@@ -7,6 +7,7 @@ import {
   PERIODS,
   resetLine,
   shownWindows,
+  tokensText,
   usedLine,
   windowPercent,
   windowTitle,
@@ -99,23 +100,23 @@ test("the periods are the last 24 hours and the last 7 days", () => {
 
 test("each bot's share is its whole percent of the cost of all bots, the largest first, and the shares sum to 100", () => {
   const spend = [
-    { botId: "c", costUsd: 1, helpers: 0 },
-    { botId: "a", costUsd: 1, helpers: 2 },
-    { botId: "b", costUsd: 1, helpers: 1 },
+    { botId: "c", costUsd: 1, helpers: 0, tokens: 0 },
+    { botId: "a", costUsd: 1, helpers: 2, tokens: 0 },
+    { botId: "b", costUsd: 1, helpers: 1, tokens: 0 },
   ]
   // A third each: 33.3 rounds down twice and up once, for the first bot by name.
   const thirds = [
-    { botId: "a", percent: 34, helpers: 2 },
-    { botId: "b", percent: 33, helpers: 1 },
-    { botId: "c", percent: 33, helpers: 0 },
+    { botId: "a", percent: 34, helpers: 2, tokens: 0 },
+    { botId: "b", percent: 33, helpers: 1, tokens: 0 },
+    { botId: "c", percent: 33, helpers: 0, tokens: 0 },
   ]
   assert.deepEqual(botShares(spend), thirds)
   assert.deepEqual(botShares(spend.toReversed()), thirds)
   // 87.5, 10 and 2.5 percent: one of the halves rounds up.
   const uneven = [
-    { botId: "x", costUsd: 0.025, helpers: 0 },
-    { botId: "y", costUsd: 0.875, helpers: 3 },
-    { botId: "z", costUsd: 0.1, helpers: 0 },
+    { botId: "x", costUsd: 0.025, helpers: 0, tokens: 0 },
+    { botId: "y", costUsd: 0.875, helpers: 3, tokens: 0 },
+    { botId: "z", costUsd: 0.1, helpers: 0, tokens: 0 },
   ]
   assert.deepEqual(
     botShares(uneven).map((s) => [s.botId, s.percent]),
@@ -128,30 +129,30 @@ test("each bot's share is its whole percent of the cost of all bots, the largest
   // 50.2, 29.7 and 20.1: the rest goes to the largest remainder, not to the first bot.
   assert.deepEqual(
     botShares([
-      { botId: "a", costUsd: 502, helpers: 0 },
-      { botId: "b", costUsd: 297, helpers: 0 },
-      { botId: "c", costUsd: 201, helpers: 0 },
+      { botId: "a", costUsd: 502, helpers: 0, tokens: 0 },
+      { botId: "b", costUsd: 297, helpers: 0, tokens: 0 },
+      { botId: "c", costUsd: 201, helpers: 0, tokens: 0 },
     ]).map((s) => s.percent),
     [50, 30, 20],
   )
   // 47, 46.5 and 6.5: of two equal remainders, the larger cost gets the rest.
   assert.deepEqual(
     botShares([
-      { botId: "a", costUsd: 94, helpers: 0 },
-      { botId: "b", costUsd: 93, helpers: 0 },
-      { botId: "c", costUsd: 13, helpers: 0 },
+      { botId: "a", costUsd: 94, helpers: 0, tokens: 0 },
+      { botId: "b", costUsd: 93, helpers: 0, tokens: 0 },
+      { botId: "c", costUsd: 13, helpers: 0, tokens: 0 },
     ]).map((s) => s.percent),
     [47, 47, 6],
   )
   assert.deepEqual(
     botShares([
-      { botId: "big", costUsd: 0.6, helpers: 0 },
-      { botId: "small", costUsd: 0.4, helpers: 0 },
+      { botId: "big", costUsd: 0.6, helpers: 0, tokens: 0 },
+      { botId: "small", costUsd: 0.4, helpers: 0, tokens: 0 },
     ]).map((s) => s.percent),
     [60, 40],
   )
-  assert.deepEqual(botShares([{ botId: "only", costUsd: 0.004, helpers: 1 }]), [
-    { botId: "only", percent: 100, helpers: 1 },
+  assert.deepEqual(botShares([{ botId: "only", costUsd: 0.004, helpers: 1, tokens: 0 }]), [
+    { botId: "only", percent: 100, helpers: 1, tokens: 0 },
   ])
   assert.deepEqual(botShares([]), [])
 })
@@ -159,14 +160,44 @@ test("each bot's share is its whole percent of the cost of all bots, the largest
 test("with no cost every share is 0", () => {
   assert.deepEqual(
     botShares([
-      { botId: "b", costUsd: 0, helpers: 1 },
-      { botId: "a", costUsd: 0, helpers: 0 },
+      { botId: "b", costUsd: 0, helpers: 1, tokens: 0 },
+      { botId: "a", costUsd: 0, helpers: 0, tokens: 0 },
     ]),
     [
-      { botId: "a", percent: 0, helpers: 0 },
-      { botId: "b", percent: 0, helpers: 1 },
+      { botId: "a", percent: 0, helpers: 0, tokens: 0 },
+      { botId: "b", percent: 0, helpers: 1, tokens: 0 },
     ],
   )
+})
+
+test("a bot with tokens and no reported cost has no share, and takes none from the others", () => {
+  assert.deepEqual(
+    botShares([
+      { botId: "codex", costUsd: 0, helpers: 0, tokens: 900 },
+      { botId: "idle", costUsd: 0, helpers: 0, tokens: 0 },
+      { botId: "agy", costUsd: 0, helpers: 0, tokens: 43_000 },
+      { botId: "claude", costUsd: 0.5, helpers: 2, tokens: 800 },
+      { botId: "agy-with-cost", costUsd: 1.5, helpers: 0, tokens: 700 },
+    ]),
+    [
+      { botId: "agy-with-cost", percent: 75, helpers: 0, tokens: 700 },
+      { botId: "claude", percent: 25, helpers: 2, tokens: 800 },
+      { botId: "agy", percent: null, helpers: 0, tokens: 43_000 },
+      { botId: "codex", percent: null, helpers: 0, tokens: 900 },
+      { botId: "idle", percent: 0, helpers: 0, tokens: 0 },
+    ],
+  )
+})
+
+test("tokens are counted in ones, thousands and millions", () => {
+  assert.deepEqual([999, 1000, 43_499, 999_499, 999_500, 1_240_000].map(tokensText), [
+    "999 tokens",
+    "1k tokens",
+    "43k tokens",
+    "999k tokens",
+    "1.0M tokens",
+    "1.2M tokens",
+  ])
 })
 
 test("helper runs are counted in words", () => {

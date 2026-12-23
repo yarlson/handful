@@ -339,6 +339,7 @@ type botView struct {
 	Tasks     []core.BackgroundTask `json:"tasks"`
 	Effective *core.Effective       `json:"effective,omitempty"` // a bot's values in its direct chat
 	ConfigDir string                `json:"configDir,omitempty"` // a bot's own Claude Code folder
+	NoCompact bool                  `json:"noCompact,omitempty"` // the chat menu of a bot doesn't offer /compact
 }
 
 func (s *server) view(b core.Bot) botView {
@@ -347,12 +348,13 @@ func (s *server) view(b core.Bot) botView {
 		e := s.effective(b, nil, "")
 		v.Effective = &e
 		v.ConfigDir = s.svc.BotConfigDir(b.ID)
+		v.NoCompact = !s.runner.OffersCompact(b.Engine)
 		return v
 	}
 	// A plain room has no defaults: its members run with their direct-chat values.
 	v.Members = make([]core.Member, len(b.Members))
 	for i, m := range b.Members {
-		e := s.effective(core.Bot{ID: m.ID, Model: m.Model, Effort: m.Effort}, b.Team, b.ID)
+		e := s.effective(core.Bot{ID: m.ID, Engine: m.Engine, Model: m.Model, Effort: m.Effort}, b.Team, b.ID)
 		m.Effective = &e
 		v.Members[i] = m
 	}

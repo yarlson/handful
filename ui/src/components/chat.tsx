@@ -160,7 +160,7 @@ export function MarkdownText({ text, breaks = false }: { text: string; breaks?: 
 }
 
 // ChatInfo is what a row shows of its chat.
-type ChatInfo = Pick<Bot, "id" | "name" | "members">
+type ChatInfo = Pick<Bot, "id" | "name" | "members" | "engine">
 
 type ActivityEntry = Extract<Entry, { kind: "activity" }>
 
@@ -1051,6 +1051,9 @@ export function EntryView({
       const qState = entry.body.questionState
       const open = qState === "open"
       const asked = questionOf(entry.id, entry.body)
+      const speakerId = entry.body.speakerId
+      const engine = speakerId ? chat.members?.find((m) => m.id === speakerId)?.engine : chat.engine
+      const writtenWith = postTooltip(entry.body, FALLBACK_ALIASES, engine)
       return (
         <div
           id={`entry-${entry.id}`}
@@ -1065,8 +1068,8 @@ export function EntryView({
           </div>
           <div className="min-w-0 flex-1">
             <div className="mb-0.5 flex items-baseline gap-2">
-              {postTooltip(entry.body, FALLBACK_ALIASES) ? (
-                <Hint text={postTooltip(entry.body, FALLBACK_ALIASES)}>
+              {writtenWith ? (
+                <Hint text={writtenWith}>
                   <button
                     type="button"
                     className={cn("min-w-0 cursor-default truncate text-sm font-semibold", color.text)}
@@ -1183,13 +1186,14 @@ const teamCommands: Suggestion[] = [
 // suggestionsFor returns what the typed query can complete to: bot names after "@" (and "here"
 // for everyone in a room); after "/", commands and skills at the start of the text, and skills
 // only elsewhere, since Handful's commands work only at the start. A team's chat also offers
-// the team commands.
+// the team commands, and a bot whose engine lists no /compact doesn't offer that one.
 export function suggestionsFor(
   query: (MentionQuery & { mode: "mention" }) | (SlashQuery & { mode: "slash" }),
   mentionables: Member[],
   skills: Skill[],
   inRoom: boolean,
   inTeam: boolean,
+  noCompact = false,
 ): Suggestion[] {
   if (query.mode === "mention") {
     const names = matchNames(
@@ -1216,7 +1220,7 @@ export function suggestionsFor(
   }
   const all = [
     ...(query.atStart && inTeam ? teamCommands : []),
-    ...(query.atStart ? commands : []),
+    ...(query.atStart ? commands.filter((c) => !noCompact || c.token !== "/compact") : []),
     ...skills.map((sk) => ({
       token: `/${sk.id}`,
       label: `/${sk.id}`,
@@ -1333,7 +1337,7 @@ function Composer({
   useEffect(loadSkills, [bot.id])
 
   const suggestions = query
-    ? suggestionsFor(query, mentionables, offeredSkills(skills, bot), isRoom, Boolean(bot.team))
+    ? suggestionsFor(query, mentionables, offeredSkills(skills, bot), isRoom, Boolean(bot.team), bot.noCompact)
     : []
   const open = suggestions.length > 0 && query !== null && query.start !== dismissedAt
 
@@ -2017,8 +2021,9 @@ export function Chat({
       id: bot.id,
       name: bot.name,
       members: JSON.parse(membersKey) ?? undefined,
+      engine: bot.engine,
     }),
-    [bot.id, bot.name, membersKey],
+    [bot.id, bot.name, membersKey, bot.engine],
   )
 
   // Files waiting to be sent, per chat, so they survive a switch to another chat.

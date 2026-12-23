@@ -13,7 +13,7 @@ export type TurnUsage = {
 
 export type Usage = { windowTokens: number; last: TurnUsage | null }
 
-const thousands = (tokens: number) => `${Math.round(tokens / 1000)}k`
+export const thousands = (tokens: number) => `${Math.round(tokens / 1000)}k`
 
 // contextLine is the Settings tab's line about the bot's context and last turn, or null before a
 // turn is recorded.

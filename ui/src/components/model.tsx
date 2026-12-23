@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react"
 import { AlertTriangle } from "lucide-react"
 import { Tooltip } from "radix-ui"
-import { api } from "@/lib/api"
+import { api, type Engine } from "@/lib/api"
+import { onClaudeCode } from "@/lib/engines"
 import {
   chipLabel,
   chipText,
@@ -52,10 +53,25 @@ export function useDefaults(): Defaults | null {
   return d
 }
 
+// NOTHING_INHERITED is what a bot inherits when no default applies to it.
+export const NOTHING_INHERITED: { model: Inherited; effort: Inherited } = {
+  model: { value: "", source: "claude-code" },
+  effort: { value: "", source: "claude-code" },
+}
+
+// MODEL_EXAMPLES are the placeholders of the custom model field.
+const MODEL_EXAMPLES: Record<Engine, string> = {
+  claude: "claude-opus-5-5",
+  codex: "gpt-5",
+  antigravity: "gemini-4-hydrogen",
+}
+
 // ModelEffortFields edits a model and an effort. "" inherits; the first option of each
-// select names what it would inherit and from where.
+// select names what it would inherit and from where. A bot on another engine than Claude Code
+// inherits nothing and gets no Claude aliases.
 export function ModelEffortFields({
   id,
+  engine = "claude",
   modelLabel = "Model",
   effortLabel = "Effort",
   model,
@@ -67,6 +83,7 @@ export function ModelEffortFields({
   invalid,
 }: {
   id: string
+  engine?: Engine
   modelLabel?: string
   effortLabel?: string
   model: string
@@ -77,7 +94,9 @@ export function ModelEffortFields({
   defaults: Defaults | null
   invalid?: string | null
 }) {
-  const aliases = defaults?.modelAliases ?? FALLBACK_ALIASES
+  const claude = onClaudeCode(engine)
+  const aliases = claude ? (defaults?.modelAliases ?? FALLBACK_ALIASES) : []
+  const from = claude ? inherited : NOTHING_INHERITED
   const levels = defaults?.effortLevels ?? ["low", "medium", "high", "xhigh", "max"]
   // custom keeps the custom field open while its text is empty or happens to be an alias.
   const [custom, setCustom] = useState(selectValue(model, aliases) === CUSTOM)
@@ -91,7 +110,7 @@ export function ModelEffortFields({
           id={`${id}-model`}
           value={shown}
           options={[
-            { value: "", label: defaultModelOption(inherited.model, aliases) },
+            { value: "", label: defaultModelOption(from.model, aliases, engine) },
             ...aliases.map((a) => ({ value: a, label: modelName(a, aliases) })),
             { value: CUSTOM, label: "Custom model ID…" },
           ]}
@@ -108,7 +127,7 @@ export function ModelEffortFields({
             <Input
               id={`${id}-model-custom`}
               className="font-mono"
-              placeholder="claude-opus-5-5"
+              placeholder={MODEL_EXAMPLES[engine]}
               value={model}
               aria-invalid={invalid ? true : undefined}
               aria-describedby={invalid ? errorId : undefined}
@@ -128,32 +147,36 @@ export function ModelEffortFields({
           id={`${id}-effort`}
           value={effort}
           options={[
-            { value: "", label: defaultEffortOption(inherited.effort) },
+            { value: "", label: defaultEffortOption(from.effort, engine) },
             ...levels.map((l) => ({ value: l, label: effortName(l) })),
           ]}
           onChange={onEffort}
         />
-        {(effort === "xhigh" || effort === "max") && (
+        {!claude && <p className="text-muted-foreground text-xs">Not every model has every level.</p>}
+        {claude && (effort === "xhigh" || effort === "max") && (
           <p className="text-muted-foreground text-xs">
             Models that don't support a level run at the nearest lower one.
           </p>
         )}
       </div>
-      <button
-        type="button"
-        className="text-muted-foreground self-start text-xs underline"
-        onClick={() => openSettingsPage("general")}
-      >
-        Change the defaults in Settings
-      </button>
+      {claude && (
+        <button
+          type="button"
+          className="text-muted-foreground self-start text-xs underline"
+          onClick={() => openSettingsPage("general")}
+        >
+          Change the defaults in Settings
+        </button>
+      )}
     </>
   )
 }
 
-// ModelChip shows a bot's model and effort. It turns amber with a warning icon when Claude
-// Code ran another model than the one asked for.
+// ModelChip shows a bot's model and effort. It turns amber with a warning icon when the engine
+// ran another model than the one asked for.
 export function ModelChip({
   effective,
+  engine,
   aliases,
   onClick,
   prefix = "",
@@ -162,6 +185,7 @@ export function ModelChip({
   action = "Open settings.",
 }: {
   effective: Effective
+  engine?: Engine
   aliases: string[]
   onClick?: () => void
   prefix?: string
@@ -171,7 +195,7 @@ export function ModelChip({
   action?: string
 }) {
   const warn = Boolean(effective.modelMismatch)
-  const label = `${who ? `${who}: ` : ""}${prefix}${chipLabel(effective, aliases)}${suffix ? ` ${suffix}` : ""}${onClick ? ` ${action}` : ""}`
+  const label = `${who ? `${who}: ` : ""}${prefix}${chipLabel(effective, aliases, engine)}${suffix ? ` ${suffix}` : ""}${onClick ? ` ${action}` : ""}`
   return (
     <button
       type="button"

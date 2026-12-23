@@ -46,6 +46,7 @@ import {
   reviewerCandidates,
   savePlan,
   unsaved,
+  withEngine,
   type BotDraft,
   type TeamDraft,
 } from "@/lib/bot-settings"
@@ -59,7 +60,7 @@ import { ChatIcon } from "@/components/bot-colors"
 import { BotDot } from "@/components/bot-dot"
 import { useRights } from "@/lib/session"
 import { BoardTab } from "@/components/board"
-import { FALLBACK_ALIASES, ModelChip, ModelEffortFields, useDefaults } from "@/components/model"
+import { FALLBACK_ALIASES, ModelChip, ModelEffortFields, NOTHING_INHERITED, useDefaults } from "@/components/model"
 import { ignoredNote, inheritedFromGlobal, overrides, sourceLine } from "@/lib/model"
 import { forgetHistory, withStorage } from "@/lib/history"
 import { dateTime } from "@/lib/dates"
@@ -72,7 +73,7 @@ import {
   type RoutineField,
 } from "@/lib/routines"
 import { runDuration } from "@/lib/runs"
-import { engineHints, engineOptions, eventRunsOff } from "@/lib/engines"
+import { engineHints, engineName, engineOptions, eventRunsOff, onClaudeCode } from "@/lib/engines"
 import {
   ACTIONS,
   CATEGORIES,
@@ -1380,9 +1381,11 @@ function MembersTab({ room, agents }: { room: Bot; agents: Bot[] }) {
               <div className="flex min-w-0 items-center gap-2">
                 <ChatIcon chat={{ id: m.id, kind: "agent" }} />
                 <span className="flex-1 truncate font-medium">{m.name}</span>
-                {m.effective && <ModelChip effective={m.effective} aliases={aliases} who={m.name} />}
+                {m.effective && <ModelChip effective={m.effective} engine={m.engine} aliases={aliases} who={m.name} />}
               </div>
-              {m.effective && <span className="text-muted-foreground text-xs">{sourceLine(m.effective)}</span>}
+              {m.effective && (
+                <span className="text-muted-foreground text-xs">{sourceLine(m.effective, m.engine)}</span>
+              )}
             </li>
           ))}
         </ul>
@@ -1560,14 +1563,7 @@ function TeamFields({
           effort={draft.defaultEffort}
           onModel={(defaultModel) => onDraft({ defaultModel })}
           onEffort={(defaultEffort) => onDraft({ defaultEffort })}
-          inherited={
-            defaults
-              ? inheritedFromGlobal(defaults)
-              : {
-                  model: { value: "", source: "claude-code" },
-                  effort: { value: "", source: "claude-code" },
-                }
-          }
+          inherited={defaults ? inheritedFromGlobal(defaults) : NOTHING_INHERITED}
           defaults={defaults}
         />
         <p className="text-muted-foreground text-xs">
@@ -1671,13 +1667,13 @@ export function AllowedTools({ grants, onRevoke }: { grants: string[] | null; on
   )
 }
 
-// ConfigFolder shows the full path of a bot's own Claude Code folder, where its own skills go.
-export function ConfigFolder({ path }: { path: string }) {
+// ConfigFolder shows the full path of a bot's own folder, where its own skills go.
+export function ConfigFolder({ path, engine }: { path: string; engine: Engine }) {
   const [copyState, copy] = useCopy()
   const shown = useRef<HTMLElement>(null)
   return (
     <div className="flex flex-col gap-1.5">
-      <Label>Claude Code folder</Label>
+      <Label>{onClaudeCode(engine) ? "Claude Code folder" : "Bot folder"}</Label>
       <code ref={shown} className="font-mono text-xs [overflow-wrap:anywhere]">
         {path}
       </code>
@@ -1767,29 +1763,34 @@ export function SettingsTab({ bot, version, onDeleted }: { bot: Bot; version: nu
         />
         {bot.configDir && (
           <p id="bot-instructions-file" className="text-muted-foreground text-xs">
-            Kept in <code>CLAUDE.md</code> in the bot's Claude Code folder, where you can also edit it by hand.
+            {onClaudeCode(draft.engine) ? (
+              <>
+                Kept in <code>CLAUDE.md</code> in the bot's Claude Code folder, where you can also edit it by hand.
+              </>
+            ) : (
+              <>
+                Kept in <code>CLAUDE.md</code> in the bot folder, where you can also edit it by hand. Handful gives it
+                to {engineName(draft.engine)} in every turn.
+              </>
+            )}
           </p>
         )}
       </div>
-      {!isRoom && <EngineField id="bot" engine={draft.engine} onEngine={(engine) => edit({ engine })} />}
+      {!isRoom && (
+        <EngineField id="bot" engine={draft.engine} onEngine={(engine) => edit(withEngine(draft, base, engine))} />
+      )}
       {!isRoom && (
         <fieldset className="flex flex-col gap-3">
           <legend className="mb-1 text-sm font-medium">Model and effort</legend>
           <ModelEffortFields
-            key={bot.id}
+            key={`${bot.id}:${draft.engine}`}
             id="bot"
+            engine={draft.engine}
             model={draft.model}
             effort={draft.effort}
             onModel={(model) => edit({ model })}
             onEffort={(effort) => edit({ effort })}
-            inherited={
-              defaults
-                ? inheritedFromGlobal(defaults)
-                : {
-                    model: { value: "", source: "claude-code" },
-                    effort: { value: "", source: "claude-code" },
-                  }
-            }
+            inherited={defaults ? inheritedFromGlobal(defaults) : NOTHING_INHERITED}
             defaults={defaults}
             invalid={modelError(result)}
           />
@@ -1802,7 +1803,7 @@ export function SettingsTab({ bot, version, onDeleted }: { bot: Bot; version: nu
           <p className="text-muted-foreground text-xs">
             Applies from the bot's next turn. Switching models makes that turn slower and costlier.
           </p>
-          {defaults && ignoredNote(defaults) && (
+          {onClaudeCode(draft.engine) && defaults && ignoredNote(defaults) && (
             <p className="text-muted-foreground text-xs">{ignoredNote(defaults)}</p>
           )}
           <ContextNote usage={usage.data} />
@@ -1818,7 +1819,7 @@ export function SettingsTab({ bot, version, onDeleted }: { bot: Bot; version: nu
       {!isRoom && (
         <AllowedTools grants={grants.data} onRevoke={(g) => void api.revokeGrant(bot.id, g).then(grants.reload)} />
       )}
-      {bot.configDir && <ConfigFolder path={bot.configDir} />}
+      {bot.configDir && <ConfigFolder path={bot.configDir} engine={draft.engine} />}
       <div className="border-t pt-3">
         <Button size="sm" variant="destructive" onClick={() => setConfirm(true)}>
           Delete {what}

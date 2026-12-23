@@ -3,6 +3,7 @@
 
 import type { BotSpend } from "./api"
 import { clock, type Zone } from "./dates"
+import { thousands } from "./usage"
 import { resetTime, usedPercent, WARNING_LABELS, type PlanWindow } from "./usage-banner"
 
 // WINDOW_TITLES are the titles of the windows that the section shows first, in its order.
@@ -65,26 +66,40 @@ export const PERIODS: { id: Period; label: string }[] = [
   { id: "7d", label: "Last 7d" },
 ]
 
-// BotShare is a bot's whole percent of the spend of all bots, and its helpers.
-export type BotShare = { botId: string; percent: number; helpers: number }
+// BotShare is a bot's whole percent of the spend of all bots, its helpers and its tokens. The
+// percent is null for a bot that used tokens at no reported cost.
+export type BotShare = { botId: string; percent: number | null; helpers: number; tokens: number }
 
 // botShares gives each bot its share of the cost of all bots, the largest first. Each percent is
 // its exact share rounded down or up, and the shares sum to 100: the rest goes to the bots with
-// the largest remainders. With no cost, every share is 0.
+// the largest remainders. With no cost, every share is 0 or null. Bots of equal cost go by tokens.
 export function botShares(spend: BotSpend[]): BotShare[] {
-  const sorted = spend.toSorted((a, b) => b.costUsd - a.costUsd || a.botId.localeCompare(b.botId))
+  const sorted = spend.toSorted(
+    (a, b) => b.costUsd - a.costUsd || b.tokens - a.tokens || a.botId.localeCompare(b.botId),
+  )
   const total = sorted.reduce((sum, s) => sum + s.costUsd, 0)
-  if (total <= 0) return sorted.map((s) => ({ botId: s.botId, percent: 0, helpers: s.helpers }))
-  const exact = sorted.map((s) => (s.costUsd / total) * 100)
+  const exact = sorted.map((s) => (total > 0 ? (s.costUsd / total) * 100 : 0))
   const percents = exact.map(Math.floor)
-  const rest = 100 - percents.reduce((sum, p) => sum + p, 0)
+  const rest = total > 0 ? 100 - percents.reduce((sum, p) => sum + p, 0) : 0
   // toSorted is stable, so of equal remainders the bot with the larger cost comes first.
   const byRemainder = exact.map((_, i) => i).toSorted((a, b) => exact[b] - percents[b] - (exact[a] - percents[a]))
   for (const i of byRemainder.slice(0, rest)) percents[i]++
-  return sorted.map((s, i) => ({ botId: s.botId, percent: percents[i], helpers: s.helpers }))
+  return sorted.map((s, i) => ({
+    botId: s.botId,
+    percent: s.costUsd === 0 && s.tokens > 0 ? null : percents[i],
+    helpers: s.helpers,
+    tokens: s.tokens,
+  }))
 }
 
 // helperRunsText counts a bot's helper runs: "1 helper run", "3 helper runs".
 export function helperRunsText(helpers: number): string {
   return helpers === 1 ? "1 helper run" : `${helpers} helper runs`
+}
+
+// tokensText counts a bot's tokens: "812 tokens", "43k tokens", "1.2M tokens".
+export function tokensText(tokens: number): string {
+  if (tokens < 1000) return `${tokens} tokens`
+  if (tokens < 999_500) return `${thousands(tokens)} tokens`
+  return `${(tokens / 1_000_000).toFixed(1)}M tokens`
 }

@@ -20,7 +20,7 @@ const (
 const TaskMissed = "missed"
 
 // LeadState is what the runner knew, at the start of a settle tick, about
-// whether a lead could act: the runner is paused for a usage limit, and the
+// whether a lead could act: Claude Code bots wait for a usage limit, and the
 // bots that run a turn. It is a copy, not a call back into the runner: the
 // tick holds database transactions, and the runner takes its lock before
 // it opens one, so a call back could deadlock.
@@ -31,7 +31,7 @@ type LeadState struct {
 
 // runDecisionClocks counts, on one settle tick, the time that each task in
 // an inbox waits for its lead's decision. Only time when the lead could act
-// counts: the clock stands while the runner is paused, the server drains,
+// counts: the clock stands while a usage limit holds the lead, the server drains,
 // the team is stopped, a question to the sender waits, or the lead's bot
 // runs another turn. A task whose time runs out waits for the user.
 func (s *Service) runDecisionClocks(ctx context.Context, state LeadState) error {
@@ -52,7 +52,8 @@ func (s *Service) runDecisionClocks(ctx context.Context, state LeadState) error 
 				return err
 			}
 		}
-		canAct := ok && !state.Paused && !draining && !stopped[team.ID] && !state.Busy[lead.ID]
+		limited := state.Paused && OnClaudeCode(lead.Engine)
+		canAct := ok && !limited && !draining && !stopped[team.ID] && !state.Busy[lead.ID]
 		if err := s.tickDecision(ctx, team, lead, row, canAct); err != nil {
 			return err
 		}

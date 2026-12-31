@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -367,6 +368,23 @@ func TestHandfulsToolsAreKnownInBothForms(t *testing.T) {
 		tc.In = antigravity.input(tc)
 		if got := tc.handfuls(); got != c.want {
 			t.Errorf("handfuls(%s %s) = %v; want %v", c.name, c.input, got, c.want)
+		}
+	}
+}
+
+// A later update of a tool call changes only what it names.
+func TestAToolCallUpdateChangesOnlyWhatItNames(t *testing.T) {
+	t.Parallel()
+	const started = `{"toolCallId":"t1","kind":"read","title":"Read a","status":"in_progress","locations":[{"path":"a"}],"rawInput":{"path":"a"},"content":[{"type":"diff","path":"a","newText":"x"}],"rawOutput":"one"}`
+	const changed = `{"toolCallId":"t1","kind":"edit","title":"Edit b","status":"completed","locations":[{"path":"b"}],"rawInput":{"path":"b"},"content":[{"type":"diff","path":"b","newText":"y"}],"rawOutput":"two"}`
+	for _, c := range []struct{ name, update, want string }{
+		{"names nothing", `{"toolCallId":"t1"}`, started},
+		{"names everything", changed, changed},
+		{"unknown call", `{"toolCallId":"t2","title":"Other"}`, `{"toolCallId":"t2","title":"Other"}`},
+	} {
+		a := &acpTurn{calls: map[string]acpToolCall{"t1": toolCall(t, started)}}
+		if got, want := a.merged(toolCall(t, c.update)), toolCall(t, c.want); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: call = %+v; want %+v", c.name, got, want)
 		}
 	}
 }

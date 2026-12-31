@@ -113,7 +113,7 @@ func antigravityInput(tc acpToolCall) acpInput {
 		ToolSummary string          `json:"toolSummary"`
 		Content     string          `json:"Content"`
 	}
-	if len(tc.RawInput) > 0 && json.Unmarshal(tc.RawInput, &in) != nil {
+	if json.Unmarshal(tc.RawInput, &in) != nil {
 		return read
 	}
 	read.Command, read.Summary, read.Content = in.CommandLine, in.ToolSummary, in.Content

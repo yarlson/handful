@@ -44,7 +44,8 @@ func TestMain(m *testing.M) {
 // reports a session cost of $0.50 more after each prompt.
 //
 // A scenario that starts with "codex" is codex-acp 2.16.1: "codex" answers as "reply";
-// "codex-tools" makes the tool calls of TestACodexTurnAsksForToolsThroughHandful; "codex-old"
+// "codex-tools" makes the tool calls of TestACodexTurnAsksForToolsThroughHandful; "codex-long"
+// runs a command that prints 2001 characters, the last one on its own; "codex-old"
 // reports version 2.12.1; "codex-agentmode" starts in mode "agent"; "codex-signedout" refuses a
 // session. Its app-server is runFakeAppServer.
 type fakeACP struct {
@@ -348,6 +349,13 @@ func (f *fakeACP) prompt(m fakeMessage) {
 		f.search()
 	case "codex-tools":
 		f.codexTools()
+	case "codex-long":
+		f.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "l1", "kind": "execute", "title": "seq", "status": "in_progress", "rawInput": map[string]any{"command": "seq"}})
+		for _, part := range []string{strings.Repeat("x", 2000), "y"} {
+			f.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "l1", "_meta": map[string]any{"terminal_output_delta": map[string]string{"data": part}}})
+		}
+		f.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "l1", "status": "completed"})
+		f.chunk("Done.")
 	case "wait":
 		child := exec.CommandContext(context.Background(), "sleep", "60")
 		if err := child.Start(); err != nil {

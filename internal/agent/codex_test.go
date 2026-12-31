@@ -265,6 +265,21 @@ func TestACodexTurnAsksForToolsThroughHandful(t *testing.T) {
 	}
 }
 
+// A command that prints one character more than a row holds ends its output with "…".
+func TestACodexCommandsLongOutputIsMarkedAsCut(t *testing.T) {
+	t.Parallel()
+	h, _ := newCodexHarness(t, "codex-long")
+	bot := h.newEngineBot(t, core.EngineCodex, "Coder", "", "")
+	h.start(t)
+	if status, errText := h.agyTurn(t, bot.ID, "work"); status != "done" {
+		t.Fatalf("turn = %s %q; want done", status, errText)
+	}
+	row := h.waitEntry(t, bot.ID, func(e core.Entry) bool { return e.Kind == core.KindActivity })
+	if got, want := bodyField(row, "output"), strings.Repeat("x", 2000)+"…"; got != want {
+		t.Errorf("output = %v; want 2000 characters and an ellipsis", got)
+	}
+}
+
 // M2, M3, M8, AC13, AC14, AC17, AC33: a Codex turn that can't run, or that would run outside
 // Handful's profile, fails with a line that says why and what to do, and sends no prompt. A
 // profile setting that differs stops the turn before its session.
@@ -334,5 +349,27 @@ func TestCodexRefusesADataFolderThatNoDenyEntryCanName(t *testing.T) {
 	want := `Handful can't keep Codex out of its secret files: the data folder "` + dir + `" has a name that a Codex permission entry can't hold. Move the data folder, or switch this bot's engine in its Settings.`
 	if got := errorText(err); got != want {
 		t.Errorf("profile settings for %s: %q; want %q", dir, got, want)
+	}
+}
+
+// Codex's profile denies the secrets of a data folder named through a link under both names.
+func TestCodexProfileDeniesTheSecretsOfALinkedDataFolder(t *testing.T) {
+	t.Parallel()
+	real, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "data")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	denied, err := codexDenied(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{filepath.Join(link, "connectors.json"), filepath.Join(real, "connectors.json")} {
+		if !slices.Contains(denied, want) {
+			t.Errorf("denied paths = %q; want %s among them", denied, want)
+		}
 	}
 }

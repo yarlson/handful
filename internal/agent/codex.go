@@ -334,7 +334,7 @@ func codexInput(tc acpToolCall) acpInput {
 		Tool      string          `json:"tool"`
 		Arguments json.RawMessage `json:"arguments"`
 	}
-	if len(tc.RawInput) > 0 && json.Unmarshal(tc.RawInput, &in) != nil {
+	if json.Unmarshal(tc.RawInput, &in) != nil {
 		return acpInput{}
 	}
 	if !tc.Meta.IsMCPToolCall || in.Server == "" || in.Tool == "" {

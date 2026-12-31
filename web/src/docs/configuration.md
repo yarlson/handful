@@ -12,8 +12,8 @@ Handful has three places for settings:
 
 | Section | What it holds |
 |---|---|
-| **General** | **Default model**, **Default effort**, **Helper model**, **Turns at once**, **Idle compaction**, and under **Advanced**, **Claude Code program**. |
-| **Usage** | A bar for each usage window of your Claude plan, with how much is used and when it resets, as Claude Code reported it in the last bot turn. Below, under "What's contributing to your usage?", each bot's share of what the Handful bots on this computer spent in the **Last 24h** or **Last 7d**, from Claude Code's cost estimate at list price, with its model and effort and its helper runs. Click a bot to open its **Settings**. |
+| **General** | **Default model**, **Default effort**, **Helper model**, **Turns at once**, **Idle compaction**, and under **Advanced**, **Claude Code program**, **Codex ACP adapter** and **Antigravity program**. |
+| **Usage** | A bar for each usage window of your Claude plan, with how much is used and when it resets, as Claude Code reported it in the last bot turn. Bots on Codex and Antigravity are not in these bars. Below, under "What's contributing to your usage?", each bot's share of what the Handful bots on this computer spent in the **Last 24h** or **Last 7d**, from Claude Code's cost estimate at list price, with its model and effort and its helper runs. Click a bot to open its **Settings**. Bots on Codex and Antigravity show a cost share only when their engine reports a cost; otherwise they show tokens. |
 | **Appearance** | Theme, chat width and text size, for this browser only. See [The window](/docs/window/#appearance). |
 | **Updates** | How the Mac app updates itself. See [The Mac app](/docs/mac-app/#updates). |
 | **Connectors** | **Manage connectors…**. See [Connectors](/docs/connectors/). |
@@ -29,7 +29,7 @@ A value that a flag sets shows "Set by -effort", for example, and you cannot cha
 
 **Turns at once** is how many bot turns can run at the same time, across all bots. The default is 3. The Settings page takes 1 to 20; a higher value only in `config.json`.
 
-- More turns at once use more of your Claude usage at once.
+- More turns at once use more of your plan at once.
 - A turn that does not fit waits for a free one.
 - The board turns of all teams together use at most one less than this value, and at least 1. So when the value is above 1, your other bots still answer while teams work.
 
@@ -45,12 +45,15 @@ Handful finds the model and the effort separately, in this order:
 4. the environment, `ANTHROPIC_MODEL` or `CLAUDE_CODE_EFFORT_LEVEL`;
 5. otherwise Claude Code's own default.
 
+A bot on Codex or Antigravity uses only its own model and effort. Without them, the engine uses its own default.
+
 The models are the aliases `fable`, `opus`, `sonnet` and `haiku`, or a full model ID. An alias always means the newest model of its family. The efforts are `low`, `medium`, `high`, `xhigh` and `max`.
 
 - The chat header shows a bot's model, and a team's defaults. A team's or room's **Members** tab shows each member's values and where they come from. Point at a bot's name on a message to see the model and effort that wrote it, for example "Written with Opus · effort high".
 - The effort that you see is the one that Handful asked for. Claude Code does not report the level that it used. A model that does not support a level runs at the nearest lower one.
 - A change applies from the bot's next turn. A change of model makes that turn slower and costlier. The bot's **Settings** says so under the fields.
 - When Claude Code cannot run a model, the chat says so, names where the value comes from and links to Settings. The turn is not retried.
+- For a bot on Codex or Antigravity, when the engine cannot run a model, the chat says so and the turn is not retried. When the engine runs another model than you set, the chat names both.
 - A bot cannot change its own model or effort.
 - When Handful sets an effort, it removes `CLAUDE_CODE_EFFORT_LEVEL` from the bot's run, since that variable would outrank it; with no effort in Handful, the variable applies. `ANTHROPIC_MODEL` stays, because `--model` outranks it. Handful always removes `CLAUDE_CODE_SUBAGENT_MODEL`, `CLAUDE_CODE_SUBAGENT_EFFORT` and `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`.
 - A bot's `executor` helper runs on the **Helper model** in Settings → General (`helperModel` in `config.json`, flag `-helper-model`), Sonnet by default, at that model's default effort. Choose **Same as the bot** to give it the bot's model and effort. Other helpers use the bot's model. A model that the bot names when it starts a helper wins.
@@ -76,7 +79,7 @@ Claude Code loads the file itself, because every bot works in a folder inside `~
 - A `CLAUDE.local.md` file does not load for bots. In the default mode, a `CLAUDE.local.md` on that way still keeps every `AGENTS.md` out.
 - To give one bot a file from elsewhere, import it in the bot's own `CLAUDE.md` with a line of `@` and the file's full path, for example `@/Users/me/.handful/rules/review.md`. An import in a file in `~/.handful` of a file outside the bot's working folder does not load.
 - A change applies from each bot's next turn.
-- The `CLAUDE.md` and `AGENTS.md` files and rules in your home folder, in `~/.claude` and in the folders above `~/.handful` do not reach bots.
+- The `CLAUDE.md` and `AGENTS.md` files and rules in your home folder, in `~/.claude` and in the folders above `~/.handful` do not reach bots. A bot on Codex also loads `AGENTS.md` from `~/.codex` and from the repository root down to its working folder. A bot on Antigravity loads `AGENTS.md` and `GEMINI.md` from its working folder and the folders above it up to a repository root, and your personal `~/.gemini/` rules.
 
 ## config.json
 
@@ -92,12 +95,14 @@ Claude Code loads the file itself, because every bot works in a folder inside `~
 | `maxParallel` | `3` | **Turns at once** |
 | `idleCompaction` | `true` | **Idle compaction**: when a bot's session of 100k tokens or more has waited 54 minutes for its next turn, Handful compacts it before the prompt cache expires, and the chat shows "Compacted while idle, before the prompt cache expired." The next turn starts from the summary. |
 | `claude` | `claude` | **Claude Code program**: the `claude` command that Handful runs for every turn. Change it only if Claude Code is not on your `PATH`. |
+| `codexAcp` | `codex-acp` | **Codex ACP adapter**: the `codex-acp` command that Handful runs for bots on Codex. Change it only if the adapter is not on your `PATH`. |
+| `agy` | `agy` | **Antigravity program**: the `agy` command that Handful runs for bots on Antigravity. Change it only if the Antigravity CLI is not on your `PATH`. |
 | `updates.autoCheck` | `true` | The Mac app checks for updates once a day. |
 | `updates.drainMinutes` | `30` | How long an update or a restart waits for running turns, 5 to 240. |
 | `updateCheck` | `true` | A server that you built from source checks GitHub once a day and shows a notice of a new release. It never updates itself. `HANDFUL_NO_UPDATE_CHECK=1` turns the check off too. |
 | `phone` | off | See [Phone access](/docs/phone/#the-settings-file). |
 
-- A change by hand to `model`, `effort`, `helperModel`, `maxParallel`, `claude`, `updateCheck` or a `phone` key applies after a restart. The Settings page shows the keys that changed on disk. The `updates` keys apply at once.
+- A change by hand to `model`, `effort`, `helperModel`, `maxParallel`, `claude`, `codexAcp`, `agy`, `updateCheck` or a `phone` key applies after a restart. The Settings page shows the keys that changed on disk. The `updates` keys apply at once.
 - If the file is invalid, or has a key that Handful does not know, Handful does not start, and the error names the file.
 
 ## Phone access
@@ -111,7 +116,9 @@ Phone access lets you read and answer your bots from your phone. It is off by de
 | `-addr` | `127.0.0.1:7777` | The address to listen on. Handful refuses an address that is not loopback. |
 | `-data` | `~/.handful` | The data folder. |
 | `-claude` | `claude` | The Claude Code program to run. |
-| `-model` | Claude Code's default | The model for every bot without its own. |
+| `-codex-acp` | `codex-acp` | The Codex ACP adapter to run. |
+| `-agy` | `agy` | The Antigravity program to run. |
+| `-model` | Claude Code's default | The model for every Claude Code bot without its own. |
 | `-effort` | the model's own | The reasoning effort for every bot without its own. |
 | `-helper-model` | `sonnet` | The model of every bot's `executor` helper; `inherit` gives it the bot's model and effort. |
 | `-max-parallel` | `3` | Turns that can run at the same time, across all bots. |
@@ -125,7 +132,7 @@ Phone access lets you read and answer your bots from your phone. It is off by de
 |---|---|
 | The SQLite database | Bots, chats, memory, routines, teams, tasks and artifacts. |
 | `bots/<bot id>/workspace/` | Each bot's working folder. |
-| `bots/<bot id>/claude/` | Each bot's own Claude Code folder: its own skills in `skills/`, and the sessions and settings of Claude Code for this bot. Handful makes it at the bot's next turn. |
+| `bots/<bot id>/claude/` | Each bot's own folder: its instructions, its own skills in `skills/`, and for a bot on Claude Code the sessions and settings of Claude Code. Handful makes it at the bot's next turn. |
 | `teams/<team id>/workspace/` | Each team's shared folder. |
 | `skills/` | The skills that all bots share. |
 | `media/` | The files attached to messages. |
@@ -144,6 +151,6 @@ Every change through Handful's API needs Handful's key: any request under `/api/
 - A script sends it in the `X-Handful-Key` header, for example `curl -H "X-Handful-Key: $(cat ~/.handful/ui-key)" …`.
 - To change the key, delete the file and restart Handful. Every browser then asks for the new key.
 
-The key stops code that does not know about it, such as a plain request that a prompt slipped into a bot's command. It is not a wall between bots and Handful. Claude Code's file tools cannot read the key, the sign-in tokens, `connectors.json` or the database. But bots run as your user, so a command that you allow can read all of them, and can change Handful's database. See [Security and data](/security/).
+The key stops code that does not know about it, such as a plain request that a prompt slipped into a bot's command. It is not a wall between bots and Handful. Claude Code's file tools cannot read the key, the sign-in tokens, `connectors.json` or the database. But bots run as your user, so a command that you allow can read all of them, and can change Handful's database. Bots on Antigravity cannot read them with a file tool either. Bots on Codex run their commands in a sandbox that cannot read them; a command that you approve to run outside the sandbox can. See [Security and data](/security/).
 
 A bot that you always allow Bash can change its own skills, instructions and settings, and those of other bots, without a card. Only Write and Edit always ask for these files (see [Approve what a bot does](/docs/bots/#approve-what-a-bot-does)).

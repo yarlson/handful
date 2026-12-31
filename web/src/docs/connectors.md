@@ -29,7 +29,7 @@ A connector is an MCP server that you list in `~/.handful/connectors.json`. Each
 2. Make the file private: `chmod 600 ~/.handful/connectors.json`. The file can hold tokens, so Handful does not read it with any other mode.
 3. Sign in to each server that has no `headers`: click **Connectors** at the bottom of the sidebar, then **Connect**, and sign in on the page that opens. In **Settings**, the section **Connectors** has **Manage connectors…**, which opens the same list.
 
-Handful reads the file each time a bot starts a Claude Code process, so a change needs no restart.
+Handful reads the file each time a bot starts its engine's process, so a change needs no restart.
 
 ## Sign-in
 
@@ -68,4 +68,4 @@ For example, Slack's MCP server works with Slack's public client for Claude Code
 ## What a connector can do
 
 - A bot asks you with an approval card before it calls a connector tool. "Always allow \<tool>” on the card is for that one tool of the server, not for the whole server.
-- `bots` chooses the bots that load a server. It does not hide the tokens from other bots. Claude Code's file tools cannot read `connectors.json` or the sign-in tokens, but every bot runs as your user, so a command that you allow can. See [Security and data](/security/).
+- `bots` chooses the bots that load a server. It does not hide the tokens from other bots. Claude Code's file tools cannot read `connectors.json` or the sign-in tokens, and neither can the file tools of bots on Antigravity or the sandboxed commands of bots on Codex, but every bot runs as your user, so a command that you allow can. See [Security and data](/security/).

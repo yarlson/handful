@@ -2,7 +2,7 @@
 
 After this page, Handful runs on your computer, Builder has made your first bot or team, and you know what an approval card asks.
 
-Handful is an open-source app that runs AI agents, called bots, on your own Mac or Linux computer. It runs [Claude Code](https://code.claude.com) on your own subscription. There is no Handful account and no Handful cloud: the server, the database and the bots all run on your machine.
+Handful is an open-source app that runs AI agents, called bots, on your own Mac or Linux computer. It runs [Claude Code](https://code.claude.com), [OpenAI Codex](https://developers.openai.com/codex) or [Google Antigravity](https://antigravity.google) on your own subscription. There is no Handful account and no Handful cloud: the server, the database and the bots all run on your machine.
 
 ![A bot's chat: three tool calls folded into one row, the diff of an edit, and the bot's memory in the panel](../assets/bot.png)
 
@@ -10,6 +10,8 @@ Handful is an open-source app that runs AI agents, called bots, on your own Mac 
 
 - macOS or Linux.
 - The Claude Code CLI, version 2.1.319 or later. Sign in to it, and make sure that `claude` is on your `PATH`.
+- Optional, for bots on Codex: the Codex CLI and its ACP adapter, `codex-acp` 2.13.0 or later, signed in with `codex login`.
+- Optional, for bots on Antigravity: the Antigravity CLI (`agy`), version 1.5.1 or later, signed in. Make sure that each is on your `PATH`.
 
 ## Install
 
@@ -81,9 +83,9 @@ Close the app and come back later. Each bot still has:
 
 ## Good to know
 
-- You install Claude Code and sign in to it yourself. Handful starts it on your machine for each turn.
-- Your own Claude Code settings, hooks and MCP servers, and the `CLAUDE.md` files in your home folder and `~/.claude`, do not reach the bots. Use [global instructions](/docs/configuration/#global-instructions) and [connectors](/docs/connectors/) instead.
-- When a turn reaches your Claude usage limit, Handful starts no new turns until the limit resets. A banner shows when work resumes. Turns that already run go on, and the turn that hit the limit runs again after the reset.
+- You install Claude Code, and Codex or Antigravity if you want them, and sign in to them yourself. Handful starts the bot's engine on your machine for each turn.
+- Your own Claude Code settings, hooks and MCP servers, and the `CLAUDE.md` files in your home folder and `~/.claude`, do not reach the bots. Use [global instructions](/docs/configuration/#global-instructions) and [connectors](/docs/connectors/) instead. Bots on Codex load your personal Codex config, `AGENTS.md`, skills and MCP servers from `~/.codex` and `~/.agents`. Bots on Antigravity load your personal Antigravity rules, skills, MCP servers and hooks from `~/.gemini`.
+- When a turn reaches your Claude usage limit, Handful starts no new turns of Claude Code bots until the limit resets. A banner shows when work resumes. Turns that already run go on, and the turn that hit the limit runs again after the reset.
 - After a restart of the server, turns that were running are marked interrupted, open approval cards expire, and background tasks are gone.
 - Handful keeps all its data in `~/.handful`.
 - Handful has no login. Use it only on a computer that one person uses.

@@ -1,6 +1,6 @@
 ## Bot tools
 
-Each `claude` process connects to Handful's MCP endpoint, `/mcp`, with a bearer token that is valid only for its turn. The bots use these tools. They are not for external clients.
+Each `claude`, `codex-acp` or `agy` process connects to Handful's MCP endpoint, `/mcp`, with a bearer token that is valid only for its turn. The bots use these tools. They are not for external clients.
 
 - `send_to_user`: send a message to the user. This is the only output the user sees. In a room turn, it posts into the room.
   - `text`: markdown. It can be empty when files are attached.
@@ -64,7 +64,7 @@ Each `claude` process connects to Handful's MCP endpoint, `/mcp`, with a bearer 
   - `turn_ids`: for `make_task`, the ids of the team's turns that were on no task.
   - `owner_id`, `reviewer_id`: for `create` and `assign`, by the lead only.
 - `list_members`: list a team's members, each with its role (lead, reviewer or member), the model and effort of its turns in the team, its steps on the Now task that are not done or dropped, and its full instructions. Only bots in a team have it. In a turn in a team it lists that team. In the bot's own chat, `team_id` names the team when the bot is in several. It refuses a turn in a room that is not a team.
-- `approve`: internal. Claude Code calls it through `--permission-prompt-tool` to show an approval card.
+- `approve`: internal. Claude Code calls it through `--permission-prompt-tool` to show an approval card. Codex and Antigravity ask for approval through the engine's own permission request, so their bots do not call it.
 
 ## Local HTTP API
 
@@ -114,7 +114,7 @@ Chats:
 - `GET /api/questions`: what waits for you: `questions` (open questions), `approvals` (the number of chats with a pending approval), `pausedGoals` (the number of teams with a paused task), and the questions closed in the last 7 days (`closedRecently`, `closed`). `GET /api/bots/{id}/questions` lists the open questions of one chat.
 - `POST /api/entries/{id}/dismiss` closes an open question without an answer. `POST /api/entries/{id}/reopen` undoes that.
 - `POST /api/entries/{entry id}/reactions` with `{"emoji", "on"}`: put a reaction on a `user`, `bot` or `agent` entry (`"on": true`) or take it off (`"on": false`). `emoji` is one of 👍 👎 ❤️ 😂 👀 ✅. Returns 200 and the entry. Setting a reaction that is already on, or removing one that is off, changes nothing. Returns 400 for another emoji or another kind of entry, and 404 for an unknown entry. A reaction wakes no bot.
-- `POST /api/bots/{id}/interrupt`: stop the running turn, end the bot's `claude` processes with their background tasks, and, for a team, pause its active task. Returns `{"stopped": true|false}`.
+- `POST /api/bots/{id}/interrupt`: stop the running turn, end the bot's engine processes (`claude`, `codex-acp` or `agy`), with the background tasks of Claude Code, and, for a team, pause its active task. Returns `{"stopped": true|false}`.
 - `POST /api/bots/{id}/stop-turn`: stop only the running turn of a bot's or a room's chat; background tasks and the team's board go on. Returns `{"stopped": true|false}`.
 - `POST /api/bots/{id}/clear`: start a fresh context. Returns 204, or 409 while the bot works or has background tasks.
 - `POST /api/bots/{id}/compact`: queue a compaction after the current turn. Returns 202 with `{"queued"}`.

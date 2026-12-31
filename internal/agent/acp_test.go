@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,12 @@ func TestSecretPathMatchesHandfulsSecretsByPathAndByLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(data, filepath.Join(cwd, "data-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(data, "run"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(data, "run"), filepath.Join(cwd, "run-link")); err != nil {
 		t.Fatal(err)
 	}
 	real, err := filepath.EvalSymlinks(data)
@@ -67,6 +74,8 @@ func TestSecretPathMatchesHandfulsSecretsByPathAndByLink(t *testing.T) {
 		{"..", true},
 		{".", false},
 		{"data-link", true},
+		{"run-link/../ui-key", true},
+		{filepath.Join(data, "bots", "b2", "codex", "codex"), true},
 		{filepath.Join(data, "bots", "b1", "engine"), false},
 		{filepath.Join(data, "teams"), false},
 		{"/System/Volumes/Data" + filepath.Join(real, "ui-key"), true},
@@ -139,6 +148,7 @@ func toolCall(t *testing.T, raw string) acpToolCall {
 	if err := json.Unmarshal([]byte(raw), &tc); err != nil {
 		t.Fatal(err)
 	}
+	tc.In = antigravity.input(tc)
 	return tc
 }
 
@@ -346,6 +356,7 @@ func TestHandfulsToolsAreKnownInBothForms(t *testing.T) {
 		want        bool
 	}{
 		{"mcp_handful_send_to_user", `{}`, true},
+		{"mcp_handful_send_to_user", ``, true},
 		{"call_mcp_tool", `{"ServerName":"handful","ToolName":"send_to_user"}`, true},
 		{"call_mcp_tool", `{"ServerName":"docs","ToolName":"search"}`, false},
 		{"call_mcp_tool", `{"ServerName":"handful"}`, false},
@@ -353,8 +364,27 @@ func TestHandfulsToolsAreKnownInBothForms(t *testing.T) {
 		{"mcp_docs_search", `{}`, false},
 		{"run_command", `{"ServerName":"handful"}`, false},
 	} {
-		if got := (acpToolCall{Name: c.name, RawInput: json.RawMessage(c.input)}).handfuls(); got != c.want {
+		tc := acpToolCall{Name: c.name, RawInput: json.RawMessage(c.input)}
+		tc.In = antigravity.input(tc)
+		if got := tc.handfuls(); got != c.want {
 			t.Errorf("handfuls(%s %s) = %v; want %v", c.name, c.input, got, c.want)
+		}
+	}
+}
+
+// A later update of a tool call changes only what it names.
+func TestAToolCallUpdateChangesOnlyWhatItNames(t *testing.T) {
+	t.Parallel()
+	const started = `{"toolCallId":"t1","kind":"read","title":"Read a","status":"in_progress","locations":[{"path":"a"}],"rawInput":{"path":"a"},"content":[{"type":"diff","path":"a","newText":"x"}],"rawOutput":"one"}`
+	const changed = `{"toolCallId":"t1","kind":"edit","title":"Edit b","status":"completed","locations":[{"path":"b"}],"rawInput":{"path":"b"},"content":[{"type":"diff","path":"b","newText":"y"}],"rawOutput":"two"}`
+	for _, c := range []struct{ name, update, want string }{
+		{"names nothing", `{"toolCallId":"t1"}`, started},
+		{"names everything", changed, changed},
+		{"unknown call", `{"toolCallId":"t2","title":"Other"}`, `{"toolCallId":"t2","title":"Other"}`},
+	} {
+		a := &acpTurn{calls: map[string]acpToolCall{"t1": toolCall(t, started)}}
+		if got, want := a.merged(toolCall(t, c.update)), toolCall(t, c.want); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: call = %+v; want %+v", c.name, got, want)
 		}
 	}
 }

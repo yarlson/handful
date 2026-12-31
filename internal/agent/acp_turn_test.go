@@ -46,8 +46,15 @@ func newAgyHarness(t *testing.T, scenario string) *harness {
 // its first-run turn.
 func (h *harness) newAgyBot(t *testing.T, name, model, effort string) core.Bot {
 	t.Helper()
+	return h.newEngineBot(t, core.EngineAntigravity, name, model, effort)
+}
+
+// newEngineBot creates a bot on engine with its own model and effort ("" for none) and drops its
+// first-run turn.
+func (h *harness) newEngineBot(t *testing.T, engine, name, model, effort string) core.Bot {
+	t.Helper()
 	ctx := context.Background()
-	bot, err := h.svc.CreateBotWithSettings(ctx, name, "", model, effort, core.EngineAntigravity)
+	bot, err := h.svc.CreateBotWithSettings(ctx, name, "", model, effort, engine)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -734,22 +741,6 @@ func TestAnAntigravityTurnGetsCopiesOfTheBotsSkills(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(filepath.Join(h.dir, "bots", bot.ID, "engine")); len(entries) != 0 {
 		t.Errorf("engine folders after the turn: %v", entries)
-	}
-}
-
-func TestEngineReadyRefusesAnEngineThatHandfulCantRunYet(t *testing.T) {
-	t.Parallel()
-	for _, c := range []struct {
-		bot  core.Bot
-		want string
-	}{
-		{bot: core.Bot{Engine: core.EngineClaude}},
-		{bot: core.Bot{Engine: core.EngineAntigravity}},
-		{bot: core.Bot{Name: "Coder", Engine: core.EngineCodex}, want: "Coder runs on Codex, which Handful can't run yet; switch its engine to Claude Code in its Settings tab"},
-	} {
-		if got := errorText(engineReady(c.bot)); got != c.want {
-			t.Errorf("engineReady(%s) = %q; want %q", c.bot.Engine, got, c.want)
-		}
 	}
 }
 

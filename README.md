@@ -88,7 +88,7 @@ Rules for every bot, [connectors](https://handful.dev/docs/connectors/) to exter
 
 ## Good to know
 
-You install Claude Code, and Codex or Antigravity if you want them, and sign in to them yourself. Handful starts the bot's engine on your machine for each turn. Your own Claude Code settings do not reach the bots. Bots on Codex load your personal Codex config, `AGENTS.md`, skills and MCP servers from `~/.codex` and `~/.agents`. Bots on Antigravity load your personal Antigravity rules, skills, MCP servers and hooks from `~/.gemini`. After a restart, turns that were running are marked interrupted. Handful keeps all its data in `~/.handful`. [First steps](https://handful.dev/docs/first-steps/#good-to-know) lists these and the usage-limit rules.
+You install Claude Code, and Codex or Antigravity if you want them, and sign in to them yourself. Handful starts the bot's engine on your machine for each turn. Your own Claude Code settings do not reach the bots. Bots on Codex load your personal Codex config, `AGENTS.md`, skills and MCP servers from `~/.codex` and `~/.agents`. Your personal Antigravity rules, skills, MCP servers and hooks in `~/.gemini` do not reach the bots. After a restart, turns that were running are marked interrupted. Handful keeps all its data in `~/.handful`. [First steps](https://handful.dev/docs/first-steps/#good-to-know) lists these and the usage-limit rules.
 
 ## Security
 

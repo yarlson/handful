@@ -56,7 +56,7 @@ The models are the aliases `fable`, `opus`, `sonnet` and `haiku`, or a full mode
 - For a bot on Codex or Antigravity, when the engine cannot run a model, the chat says so and the turn is not retried. When the engine runs another model than you set, the chat names both.
 - A bot cannot change its own model or effort.
 - When Handful sets an effort, it removes `CLAUDE_CODE_EFFORT_LEVEL` from the bot's run, since that variable would outrank it; with no effort in Handful, the variable applies. `ANTHROPIC_MODEL` stays, because `--model` outranks it. Handful always removes `CLAUDE_CODE_SUBAGENT_MODEL`, `CLAUDE_CODE_SUBAGENT_EFFORT` and `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`.
-- A bot's `executor` helper runs on the **Helper model** in Settings → General (`helperModel` in `config.json`, flag `-helper-model`), Sonnet by default, at that model's default effort. Choose **Same as the bot** to give it the bot's model and effort. Other helpers use the bot's model. A model that the bot names when it starts a helper wins.
+- The `executor` helper of a bot on Claude Code runs on the **Helper model** in Settings → General (`helperModel` in `config.json`, flag `-helper-model`), Sonnet by default, at that model's default effort. Choose **Same as the bot** to give it the bot's model and effort. Other helpers use the bot's model. A model that the bot names when it starts a helper wins.
 
 ## Global instructions
 
@@ -70,7 +70,9 @@ Put instructions for every bot in `~/.handful/AGENTS.md` or `~/.handful/CLAUDE.m
 - A bot's own instructions win over this file.
 - Every bot can read the file, so keep tokens out of it.
 
-Claude Code loads the file itself, because every bot works in a folder inside `~/.handful`. Claude Code loads these instruction files for a bot:
+Handful gives a bot on Codex or Antigravity both `~/.handful/CLAUDE.md` and `~/.handful/AGENTS.md`, each cut at 64 KiB.
+
+Claude Code loads the file itself, because every bot works in a folder inside `~/.handful`. Claude Code loads these instruction files for a bot on Claude Code:
 
 1. `CLAUDE.md`, `AGENTS.md` and the rules in `.claude/rules/` of each folder from `~/.handful` down to the bot's working folder. In a bot's own chat and in a room, that folder is `~/.handful/bots/<bot id>/workspace`. In a team's chat, it is `~/.handful/teams/<team id>/workspace`, so a team's `AGENTS.md` there applies only in that team.
 2. `CLAUDE.md` and the rules in `rules/` of the bot's own Claude Code folder, `~/.handful/bots/<bot id>/claude/`. They apply only to that bot.
@@ -79,7 +81,8 @@ Claude Code loads the file itself, because every bot works in a folder inside `~
 - A `CLAUDE.local.md` file does not load for bots. In the default mode, a `CLAUDE.local.md` on that way still keeps every `AGENTS.md` out.
 - To give one bot a file from elsewhere, import it in the bot's own `CLAUDE.md` with a line of `@` and the file's full path, for example `@/Users/me/.handful/rules/review.md`. An import in a file in `~/.handful` of a file outside the bot's working folder does not load.
 - A change applies from each bot's next turn.
-- The `CLAUDE.md` and `AGENTS.md` files and rules in your home folder, in `~/.claude` and in the folders above `~/.handful` do not reach bots. A bot on Codex also loads `AGENTS.md` from `~/.codex` and from the repository root down to its working folder. A bot on Antigravity loads `AGENTS.md` and `GEMINI.md` from its working folder and the folders above it up to a repository root, and your personal `~/.gemini/` rules.
+- The `CLAUDE.md` and `AGENTS.md` files and rules in your home folder, in `~/.claude` and in the folders above `~/.handful` do not reach bots. A bot on Codex also loads `AGENTS.md` from `~/.codex` and from the repository root down to its working folder. A bot on Antigravity loads `AGENTS.md` and `GEMINI.md` from its working folder and the folders above it up to a repository root. Your `~/.gemini/` folder does not reach bots.
+- A bot on Codex loads your settings in `~/.codex`. When its working folder has a `.codex` folder, even an empty one, the turn stops, and the chat names the folder to move or delete.
 
 ## config.json
 
@@ -93,9 +96,9 @@ Claude Code loads the file itself, because every bot works in a folder inside `~
 | `effort` | the model's own | **Default effort** |
 | `helperModel` | `sonnet` | **Helper model**: an alias, a full model ID, or `inherit` for **Same as the bot** |
 | `maxParallel` | `3` | **Turns at once** |
-| `idleCompaction` | `true` | **Idle compaction**: when a bot's session of 100k tokens or more has waited 54 minutes for its next turn, Handful compacts it before the prompt cache expires, and the chat shows "Compacted while idle, before the prompt cache expired." The next turn starts from the summary. |
-| `claude` | `claude` | **Claude Code program**: the `claude` command that Handful runs for every turn. Change it only if Claude Code is not on your `PATH`. |
-| `codexAcp` | `codex-acp` | **Codex ACP adapter**: the `codex-acp` command that Handful runs for bots on Codex. Change it only if the adapter is not on your `PATH`. |
+| `idleCompaction` | `true` | **Idle compaction**: when a Claude Code bot's session of 100k tokens or more has waited 54 minutes for its next turn, Handful compacts it before the prompt cache expires, and the chat shows "Compacted while idle, before the prompt cache expired." The next turn starts from the summary. |
+| `claude` | `claude` | **Claude Code program**: the `claude` command that Handful runs for every turn of a bot on Claude Code. Change it only if Claude Code is not on your `PATH`. |
+| `codexAcp` | `codex-acp` | **Codex ACP adapter**: the `codex-acp` command that Handful runs for bots on Codex. Change it only if the adapter is not on your `PATH`, or if `codex-acp` there is a version manager's launcher: then set the full path of the installed program. |
 | `agy` | `agy` | **Antigravity program**: the `agy` command that Handful runs for bots on Antigravity. Change it only if the Antigravity CLI is not on your `PATH`. |
 | `updates.autoCheck` | `true` | The Mac app checks for updates once a day. |
 | `updates.drainMinutes` | `30` | How long an update or a restart waits for running turns, 5 to 240. |
@@ -119,8 +122,8 @@ Phone access lets you read and answer your bots from your phone. It is off by de
 | `-codex-acp` | `codex-acp` | The Codex ACP adapter to run. |
 | `-agy` | `agy` | The Antigravity program to run. |
 | `-model` | Claude Code's default | The model for every Claude Code bot without its own. |
-| `-effort` | the model's own | The reasoning effort for every bot without its own. |
-| `-helper-model` | `sonnet` | The model of every bot's `executor` helper; `inherit` gives it the bot's model and effort. |
+| `-effort` | the model's own | The reasoning effort for every Claude Code bot without its own. |
+| `-helper-model` | `sonnet` | The model of every Claude Code bot's `executor` helper; `inherit` gives it the bot's model and effort. |
 | `-max-parallel` | `3` | Turns that can run at the same time, across all bots. |
 | `-login-env` | off | Take the environment, such as `PATH`, from your login shell. The Mac app uses it, because macOS starts the server with a minimal `PATH`. |
 | `-tray` | off | Show the menu-bar icon, with **Check for updates…** and **Exit server**. The Mac app uses it. |

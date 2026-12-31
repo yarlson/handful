@@ -114,8 +114,9 @@ func TestABotOnCodexRunsItsTurnInHandfulsProfile(t *testing.T) {
 
 	workspace := h.svc.Workspace(bot.ID)
 	app := h.appLog(t)
-	if len(app) != 4 || !strings.HasPrefix(app[0], "app-server args -c permissions.handful.description=") {
-		t.Fatalf("app-server log =\n%s\nwant its arguments and three requests", strings.Join(app, "\n"))
+	trusted := `app-server args -c projects={"` + workspace + `"={trust_level="trusted"}} -c permissions.handful.description=`
+	if len(app) != 4 || !strings.HasPrefix(app[0], trusted) {
+		t.Fatalf("app-server log =\n%s\nwant %s… and three requests", strings.Join(app, "\n"), trusted)
 	}
 	var methods []string
 	for _, line := range app[1:] {
@@ -130,7 +131,7 @@ func TestABotOnCodexRunsItsTurnInHandfulsProfile(t *testing.T) {
 	}
 	wantMethods := []string{
 		`initialize {"capabilities":{"experimentalApi":true},"clientInfo":{"name":"handful","title":"Handful","version":"9.9.9"}}`,
-		`config/read {"cwd":"` + workspace + `"}`,
+		`config/read {"cwd":"` + workspace + `","includeLayers":true}`,
 		`thread/start {"cwd":"` + workspace + `","ephemeral":true}`,
 	}
 	if !slices.Equal(methods, wantMethods) {
@@ -265,6 +266,61 @@ func TestACodexTurnAsksForToolsThroughHandful(t *testing.T) {
 	}
 }
 
+// An approval of an MCP tool that names no call is shown under its server's name, even for a bot
+// that may use Bash: Handful's own server needs no card. A question from an MCP server, and an
+// approval whose server is unknown, name no tool, so Handful refuses them without a card.
+func TestACodexMCPRequestWithoutACallIsNamedByItsServer(t *testing.T) {
+	t.Parallel()
+	h, _ := newCodexHarness(t, "codex-standalone")
+	bot := h.newEngineBot(t, core.EngineCodex, "Coder", "", "")
+	h.start(t)
+	id, _, err := h.svc.SubmitUserMessage(context.Background(), bot.ID, "work", "n1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ tool, input, decision string }{
+		{"Bash", `{"command":"make","description":""}`, core.DecisionAlways},
+		{"mcp__docs__", `{"description":"Allow docs to run tool \"write\"?","schema":{},"serverName":"docs"}`, core.DecisionDeny},
+	} {
+		card := h.waitEntry(t, bot.ID, func(e core.Entry) bool {
+			return e.Kind == core.KindApproval && bodyField(e, "status") == "pending"
+		})
+		if got := jsonOf(t, bodyField(card, "input")); bodyField(card, "tool") != c.tool || got != c.input {
+			t.Errorf("card = %v %s; want %s %s", bodyField(card, "tool"), got, c.tool, c.input)
+		}
+		if err := h.svc.ResolveApproval(context.Background(), card.ID, c.decision); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if status, errText := h.turnEnd(t, id); status != "done" {
+		t.Fatalf("turn = %s %q; want done", status, errText)
+	}
+	allowed, refused := `session/request_permission {"outcome":{"optionId":"allow","outcome":"selected"}}`, `session/request_permission {"outcome":{"optionId":"deny","outcome":"selected"}}`
+	want := []string{allowed, allowed, refused, refused, refused, refused}
+	if got := h.answers(t); !slices.Equal(got, want) {
+		t.Errorf("answers =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	entries, err := h.svc.Entries(context.Background(), bot.ID, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cards, rows []string
+	for _, e := range entries {
+		if e.Kind == core.KindApproval {
+			cards = append(cards, bodyField(e, "tool").(string))
+		}
+		if e.Kind == core.KindActivity {
+			rows = append(rows, bodyField(e, "tool").(string))
+		}
+	}
+	if want := []string{"Bash", "mcp__docs__"}; !slices.Equal(cards, want) {
+		t.Errorf("cards = %q; want %q", cards, want)
+	}
+	if want := []string{"mcp__docs__", "Question from MCP server"}; !slices.Equal(rows, want) {
+		t.Errorf("activity rows = %q; want %q", rows, want)
+	}
+}
+
 // A command that prints one character more than a row holds ends its output with "…".
 func TestACodexCommandsLongOutputIsMarkedAsCut(t *testing.T) {
 	t.Parallel()
@@ -285,24 +341,31 @@ func TestACodexCommandsLongOutputIsMarkedAsCut(t *testing.T) {
 // profile setting that differs stops the turn before its session.
 func TestACodexTurnThatCantRunSaysWhy(t *testing.T) {
 	t.Parallel()
+	projectSettings := "Handful stopped this turn: the folder <workspace>/.codex holds Codex settings, and they can change what Codex does without asking you. Handful runs Codex only with your own settings in ~/.codex. Move or delete that folder, then try again, or switch this bot's engine in its Settings."
 	notPinned := "Handful stopped this turn: Codex did not start in Handful's permission profile, which asks you before it changes files or uses the network and keeps Handful's secret files unreadable. Codex reported: %s. Check the sandbox, approval and permission settings in your Codex config in ~/.codex, or switch this bot's engine in its Settings."
 	for _, c := range []struct {
 		scenario, program, want string
 		noBundled, noSession    bool
+		// projectFile is a file in the .codex folder of the bot's working folder.
+		projectFile string
 	}{
 		{scenario: "codex-old", want: "<codex-acp> 2.12.1 is too old for Handful. Update it to 2.13.0 or later, then try again.", noSession: true},
 		{scenario: "codex-signedout", want: "This bot is not signed in to Codex. Run codex login in a terminal, then try again. With an API key, run printenv OPENAI_API_KEY | codex login --with-api-key. Codex said: Authentication required"},
 		{scenario: "codex", program: "handful-test-no-such-codex-acp", want: "Codex is not set up: Handful could not find the program 'handful-test-no-such-codex-acp'. Install it with npm install -g @agentclientprotocol/codex-acp, sign in with codex login, then try again, or switch this bot's engine in its Settings.", noSession: true},
-		{scenario: "codex", noBundled: true, want: "Codex is not set up: Handful could not find the Codex that <adapter> brings (@openai/codex in a node_modules folder above it). Install codex-acp with npm install -g @agentclientprotocol/codex-acp, then try again, or switch this bot's engine in its Settings.", noSession: true},
+		{scenario: "codex", noBundled: true, want: "Codex is not set up: Handful could not find the Codex that <adapter> brings (@openai/codex in a node_modules folder above it). Handful needs the codex-acp that npm install -g @agentclientprotocol/codex-acp installs. If yours starts through a version manager, set Codex ACP adapter in Handful's Settings to the full path of the installed program. Then try again, or switch this bot's engine in its Settings.", noSession: true},
 		{scenario: "codex-agentmode", want: strings.Replace(notPinned, "%s", "mode 'agent'", 1)},
 		{scenario: "codex-never", want: strings.Replace(notPinned, "%s", `approval_policy "never"`, 1), noSession: true},
 		{scenario: "codex-missing", want: strings.Replace(notPinned, "%s", `permissions.handful.filesystem "<data>/ui-key" null`, 1), noSession: true},
 		{scenario: "codex-write", want: strings.Replace(notPinned, "%s", `permissions.handful.filesystem "/" "write"`, 1), noSession: true},
+		{scenario: "codex-table", want: strings.Replace(notPinned, "%s", `permissions.handful.filesystem "/srv" {"notes":"read"}`, 1), noSession: true},
+		{scenario: "codex", projectFile: "config.toml", want: projectSettings, noSession: true},
+		{scenario: "codex", projectFile: "rules/default.rules", want: projectSettings, noSession: true},
+		{scenario: "codex-nolayers", want: "Handful stopped this turn: it could not check that Codex runs in Handful's permission profile: Codex did not say which settings files it reads", noSession: true},
 		{scenario: "codex-sandbox", want: strings.Replace(notPinned, "%s", `thread sandbox type "workspaceWrite"`, 1), noSession: true},
 		{scenario: "codex-network", want: strings.Replace(notPinned, "%s", "permissions.handful.network.enabled true", 1), noSession: true},
 		{scenario: "codex-broken", want: "Handful stopped this turn: it could not check that Codex runs in Handful's permission profile: codex: config.toml is broken", noSession: true},
 	} {
-		t.Run(c.scenario+c.program, func(t *testing.T) {
+		t.Run(c.scenario+c.program+c.projectFile, func(t *testing.T) {
 			t.Parallel()
 			h, bundled := newCodexHarness(t, c.scenario)
 			adapter, err := filepath.EvalSymlinks(h.runner.cfg.CodexAcpPath)
@@ -318,9 +381,19 @@ func TestACodexTurnThatCantRunSaysWhy(t *testing.T) {
 				}
 			}
 			bot := h.newEngineBot(t, core.EngineCodex, "Coder", "", "")
+			workspace := h.svc.Workspace(bot.ID)
+			if c.projectFile != "" {
+				file := filepath.Join(workspace, ".codex", c.projectFile)
+				if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(file, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			h.start(t)
 			status, errText := h.agyTurn(t, bot.ID, "hi")
-			want := strings.NewReplacer("<codex-acp>", h.runner.cfg.CodexAcpPath, "<adapter>", adapter, "<data>", h.dir).Replace(c.want)
+			want := strings.NewReplacer("<codex-acp>", h.runner.cfg.CodexAcpPath, "<adapter>", adapter, "<data>", h.dir, "<workspace>", workspace).Replace(c.want)
 			if status != "failed" || errText != want {
 				t.Fatalf("turn = %s %q; want failed %q", status, errText, want)
 			}
@@ -335,6 +408,9 @@ func TestACodexTurnThatCantRunSaysWhy(t *testing.T) {
 			}
 			if c.noSession && h.sent(t, "session/new") != nil {
 				t.Errorf("Handful set up a session before it knew that Codex can run in its profile")
+			}
+			if c.projectFile != "" && strings.Contains(strings.Join(h.appLog(t), "\n"), `"thread/start"`) {
+				t.Errorf("Handful started a thread, which starts the MCP servers of the folder's settings")
 			}
 		})
 	}

@@ -45,7 +45,8 @@ func TestMain(m *testing.M) {
 //
 // A scenario that starts with "codex" is codex-acp 2.16.1: "codex" answers as "reply";
 // "codex-tools" makes the tool calls of TestACodexTurnAsksForToolsThroughHandful; "codex-long"
-// runs a command that prints 2001 characters, the last one on its own; "codex-old"
+// runs a command that prints 2001 characters, the last one on its own; "codex-standalone" makes the
+// requests of TestACodexMCPRequestWithoutACallIsNamedByItsServer; "codex-old"
 // reports version 2.12.1; "codex-agentmode" starts in mode "agent"; "codex-signedout" refuses a
 // session. Its app-server is runFakeAppServer.
 type fakeACP struct {
@@ -349,6 +350,8 @@ func (f *fakeACP) prompt(m fakeMessage) {
 		f.search()
 	case "codex-tools":
 		f.codexTools()
+	case "codex-standalone":
+		f.codexStandalone()
 	case "codex-long":
 		f.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "l1", "kind": "execute", "title": "seq", "status": "in_progress", "rawInput": map[string]any{"command": "seq"}})
 		for _, part := range []string{strings.Repeat("x", 2000), "y"} {
@@ -456,13 +459,39 @@ func (f *fakeACP) codexTools() {
 	f.chunk("Done.")
 }
 
+// codexStandalone asks to run a command, and then makes the requests that codex-acp makes for an MCP
+// server without naming a call: approvals of a tool, and questions as a form and as a URL.
+func (f *fakeACP) codexStandalone() {
+	f.request("session/request_permission", permissionParams(map[string]any{"toolCallId": "c1", "kind": "execute", "title": "make", "status": "pending", "rawInput": map[string]string{"command": "make"}}))
+	ask := func(id, kind, title string, approval bool, input map[string]any) {
+		p := permissionParams(map[string]any{"toolCallId": id, "kind": kind, "title": title, "status": "pending", "rawInput": input})
+		if approval {
+			p["_meta"] = map[string]bool{"is_mcp_tool_approval": true}
+		}
+		f.request("session/request_permission", p)
+	}
+	approval := func(id, server, tool string) {
+		ask(id, "execute", "MCP tool call approval", true, map[string]any{"serverName": server, "description": "Allow " + server + ` to run tool "` + tool + `"?`, "schema": map[string]any{}})
+		f.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed"})
+	}
+	approval("s1", "handful", "recall_memory")
+	approval("s2", "docs", "write")
+	ask("s3", "execute", "MCP tool call approval", true, map[string]any{"description": "Allow it?"})
+	ask("s4", "other", "Question from MCP server", false, map[string]any{"serverName": "docs", "description": "Which one?", "schema": map[string]any{}})
+	f.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "s4", "status": "completed"})
+	ask("s5", "fetch", "MCP server requests to open a URL", false, map[string]any{"serverName": "docs", "description": "Sign in", "url": "https://docs.example"})
+	f.chunk("Done.")
+}
+
 // runFakeAppServer is a Codex app-server for tests: it answers initialize, config/read and
 // thread/start with Handful's profile, whose filesystem table is the one in the -c settings of
-// args. It logs its arguments as "app-server args <args>" and each line it gets as "app <- ".
+// args. As Codex does, it lists the .codex folder of the working folder as a layer, disabled unless
+// args trust the folder; its config.toml adds an entry for "/outside". It logs its arguments as "app-server args <args>" and each line it gets as "app <- ".
 //
 // Scenarios that change one setting: "codex-never" (approval_policy "never"), "codex-missing"
-// (no deny entry for the first path), "codex-write" (a write entry for "/"), "codex-sandbox"
-// (a workspace-write thread), "codex-network" (network on); "codex-broken" ends at initialize.
+// (no deny entry for the first path), "codex-write" (a write entry for "/"), "codex-table" (a table
+// of entries for "/srv"), "codex-sandbox" (a workspace-write thread), "codex-network" (network on);
+// "codex-nolayers" lists no layers; "codex-broken" ends at initialize.
 func runFakeAppServer(scenario string, args []string, in io.Reader, out io.Writer) int {
 	log, err := os.OpenFile(os.Getenv("FAKE_ACP_LOG"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -492,6 +521,9 @@ func runFakeAppServer(scenario string, args []string, in io.Reader, out io.Write
 	if scenario == "codex-write" {
 		filesystem["/"] = "write"
 	}
+	if scenario == "codex-table" {
+		filesystem["/srv"] = map[string]string{"notes": "read"}
+	}
 	approval, sandbox := "on-request", "readOnly"
 	if scenario == "codex-never" {
 		approval = "never"
@@ -517,7 +549,27 @@ func runFakeAppServer(scenario string, args []string, in io.Reader, out io.Write
 			}
 			result = map[string]any{"userAgent": "codex/0.180.0"}
 		case "config/read":
-			result = map[string]any{"config": map[string]any{
+			var p struct {
+				Cwd           string `json:"cwd"`
+				IncludeLayers bool   `json:"includeLayers"`
+			}
+			_ = json.Unmarshal(m.Params, &p)
+			layers := []any{map[string]any{"name": map[string]any{"type": "sessionFlags"}, "disabledReason": nil}}
+			folder := filepath.Join(p.Cwd, ".codex")
+			if _, err := os.Stat(folder); err == nil {
+				layer := map[string]any{"name": map[string]any{"type": "project", "dotCodexFolder": folder}, "disabledReason": "the folder is not trusted"}
+				if slices.Contains(args, "projects={"+tomlString(p.Cwd)+`={trust_level="trusted"}}`) {
+					layer["disabledReason"] = nil
+					if _, err := os.Stat(filepath.Join(folder, "config.toml")); err == nil {
+						filesystem["/outside"] = "write"
+					}
+				}
+				layers = append(layers, layer)
+			}
+			if !p.IncludeLayers || scenario == "codex-nolayers" {
+				layers = nil
+			}
+			result = map[string]any{"layers": layers, "config": map[string]any{
 				"approval_policy": approval, "approvals_reviewer": "user", "sandbox_mode": nil, "default_permissions": "handful",
 				"permissions": map[string]any{"handful": map[string]any{
 					"description": "Handful bot profile", "extends": ":read-only", "workspace_roots": nil, "filesystem": filesystem,

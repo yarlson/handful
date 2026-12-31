@@ -442,8 +442,10 @@ type acpToolCall struct {
 	RawOutput json.RawMessage  `json:"rawOutput"`
 	Content   []acpToolContent `json:"content"`
 	// In is RawInput as the engine's input reads it.
-	In   acpInput `json:"-"`
-	Meta struct {
+	In acpInput `json:"-"`
+	// MCPApproval marks a call that a permission request asks about as a call of an MCP tool.
+	MCPApproval bool `json:"-"`
+	Meta        struct {
 		// IsMCPToolCall marks a call of an MCP tool, whose input names the server and the tool.
 		IsMCPToolCall bool `json:"is_mcp_tool_call"`
 		// TerminalOutputDelta is the next part of what the call's command printed.
@@ -668,7 +670,8 @@ func (tc acpToolCall) diff() *acpToolContent {
 }
 
 // cardForm is tool call tc as Handful's approval card and the reviewer rule know it: a read as
-// Read, a command as Bash, a file change as Edit or Write, and any other call by its own name.
+// Read, a command as Bash, a file change as Edit or Write, and any other call by its own name. An
+// MCP call whose server is not known has no name, whatever its kind.
 func cardForm(tc acpToolCall) (string, json.RawMessage) {
 	if c := tc.In.MCP; c.Server != "" {
 		// A connector's tool, under the name that the grants of Claude Code bots use.
@@ -676,6 +679,9 @@ func cardForm(tc acpToolCall) (string, json.RawMessage) {
 			c.Arguments = json.RawMessage("{}")
 		}
 		return "mcp__" + c.Server + "__" + c.Tool, c.Arguments
+	}
+	if tc.MCPApproval {
+		return "", tc.RawInput
 	}
 	file := cmp.Or(tc.paths()...)
 	if tc.Kind == "read" || tc.Kind == "search" {
@@ -719,6 +725,9 @@ type acpPermission struct {
 		OptionID string `json:"optionId"`
 		Kind     string `json:"kind"`
 	} `json:"options"`
+	Meta struct {
+		IsMCPToolApproval bool `json:"is_mcp_tool_approval"`
+	} `json:"_meta"`
 }
 
 // permission answers the engine's request to run a tool call, with a once option only: an
@@ -727,6 +736,11 @@ func (a *acpTurn) permission(ctx context.Context, params json.RawMessage) (any, 
 	var p acpPermission
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &acpError{Code: -32602, Message: "Handful could not read the permission request: " + err.Error()}
+	}
+	p.ToolCall.MCPApproval = p.Meta.IsMCPToolApproval
+	// A request can be the first to show its call, and later updates name the call by id alone.
+	if _, ok := a.calls[p.ToolCall.ID]; !ok {
+		a.calls[p.ToolCall.ID] = p.ToolCall
 	}
 	allow, err := a.permits(ctx, a.known(p.ToolCall))
 	select {
@@ -763,6 +777,7 @@ func (a *acpTurn) merged(tc acpToolCall) acpToolCall {
 	if !ok {
 		return tc
 	}
+	start.MCPApproval = start.MCPApproval || tc.MCPApproval
 	start.Kind, start.Title, start.Status = cmp.Or(tc.Kind, start.Kind), cmp.Or(tc.Title, start.Title), cmp.Or(tc.Status, start.Status)
 	if len(tc.RawInput) > 0 {
 		start.RawInput = tc.RawInput
@@ -781,7 +796,9 @@ func (a *acpTurn) merged(tc acpToolCall) acpToolCall {
 
 // permits decides on tool call tc. Handful's own tools need no card. A read or a search needs
 // none either when it names what it reads, and is refused when it can reach Handful's secrets.
-// Any other call goes to the user's card, under the reviewer rule and the user's grants.
+// A call with no tool name, such as a question from an MCP server, is refused: a card for it would
+// not say what it allows. Any other call goes to the user's card, under the reviewer rule and the
+// user's grants.
 func (a *acpTurn) permits(ctx context.Context, tc acpToolCall) (bool, error) {
 	if tc.handfuls() {
 		return true, nil
@@ -798,6 +815,9 @@ func (a *acpTurn) permits(ctx context.Context, tc acpToolCall) (bool, error) {
 		}
 	}
 	tool, input := cardForm(tc)
+	if tool == "" {
+		return false, nil
+	}
 	allow, _, err := tools{svc: a.r.svc}.decide(ctx, a.rc, tool, input)
 	return allow, err
 }

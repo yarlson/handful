@@ -134,7 +134,7 @@ func bundledCodex(program string) (string, error) {
 			return "", err
 		}
 		if filepath.Dir(dir) == dir {
-			return "", fmt.Errorf("Codex is not set up: Handful could not find the Codex that %s brings (@openai/codex in a node_modules folder above it). Install codex-acp with npm install -g @agentclientprotocol/codex-acp, then try again, or switch this bot's engine in its Settings.", real) //nolint:staticcheck // the chat shows this sentence as it is
+			return "", fmt.Errorf("Codex is not set up: Handful could not find the Codex that %s brings (@openai/codex in a node_modules folder above it). Handful needs the codex-acp that npm install -g @agentclientprotocol/codex-acp installs. If yours starts through a version manager, set Codex ACP adapter in Handful's Settings to the full path of the installed program. Then try again, or switch this bot's engine in its Settings.", real) //nolint:staticcheck // the chat shows this sentence as it is
 		}
 	}
 }
@@ -196,18 +196,26 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// codexProjectSettings is the failure text of a turn whose folder holds Codex settings, for the
+// .codex folder that holds them.
+const codexProjectSettings = "Handful stopped this turn: the folder %s holds Codex settings, and they can change what Codex does without asking you. Handful runs Codex only with your own settings in ~/.codex. Move or delete that folder, then try again, or switch this bot's engine in its Settings."
+
 // confirmCodexProfile asks a Codex app-server, started through the bot's launcher, whether a
 // session in the turn's folder runs in Handful's profile: the config that Codex reads there,
 // with every config file and the launcher's settings, and the policy of a thread that it would
-// start. A setting that differs fails the turn with modeNotPinned.
+// start. It fails the turn when the folder has Codex settings of its own (codexProjectSettings)
+// and when a setting differs (modeNotPinned).
 func (a *acpTurn) confirmCodexProfile(ctx context.Context, env []string) error {
 	launcher := filepath.Join(a.r.engineHome(a.e, a.bot.ID), codexLauncher)
-	p, err := a.r.startProgram(launcher, []string{"app-server"}, a.cwd, env)
+	// codex-acp starts each session with its folder trusted, so the check reads what a trusted
+	// folder adds. The dotted form of the setting can't name a path with a dot in it.
+	trust := "projects={" + tomlString(a.cwd) + `={trust_level="trusted"}}`
+	p, err := a.r.startProgram(launcher, []string{"app-server", "-c", trust}, a.cwd, env)
 	if err != nil {
 		return err
 	}
 	conn := &acpConn{w: p.stdin, in: p.in, silence: a.r.outputTimeout, handle: func(acpMessage) {}}
-	differs, err := codexProfileDiffers(ctx, conn, a.cwd, a.r.cfg.Version, a.r.svc.DataDir())
+	problem, err := a.codexProfileProblem(ctx, conn)
 	a.r.stopACP(p)
 	if err != nil {
 		if errors.Is(err, errACPEnded) {
@@ -216,10 +224,68 @@ func (a *acpTurn) confirmCodexProfile(ctx context.Context, env []string) error {
 		// The check's error is not the turn's engine error: failure must not read it as one.
 		return fmt.Errorf("Handful stopped this turn: it could not check that Codex runs in Handful's permission profile: %w", err) //nolint:staticcheck // the chat shows this sentence as it is
 	}
-	if differs != "" {
-		return fmt.Errorf(a.e.modeNotPinned, differs)
+	if problem != "" {
+		return errors.New(problem)
 	}
 	return nil
+}
+
+// codexProfileProblem asks the app-server on conn about a session in the turn's folder, and
+// returns why Handful does not run it, as the chat shows it; "" when it runs in Handful's profile.
+func (a *acpTurn) codexProfileProblem(ctx context.Context, conn *acpConn) (string, error) {
+	var ignored json.RawMessage
+	initialize := map[string]any{"clientInfo": map[string]string{"name": "handful", "title": "Handful", "version": a.r.cfg.Version}, "capabilities": map[string]bool{"experimentalApi": true}}
+	if err := conn.call(ctx, "initialize", initialize, &ignored); err != nil {
+		return "", err
+	}
+	var read codexConfigRead
+	if err := conn.call(ctx, "config/read", map[string]any{"cwd": a.cwd, "includeLayers": true}, &read); err != nil {
+		return "", err
+	}
+	if len(read.Layers) == 0 {
+		return "", errors.New("Codex did not say which settings files it reads") //nolint:staticcheck // Codex is a name
+	}
+	// This comes before the thread: a thread in a folder with settings starts their MCP servers.
+	if folder, ok := read.projectFolder(); ok {
+		return fmt.Sprintf(codexProjectSettings, folder), nil
+	}
+	var thread codexThread
+	if err := conn.call(ctx, "thread/start", map[string]any{"cwd": a.cwd, "ephemeral": true}, &thread); err != nil {
+		return "", err
+	}
+	denied, err := codexDenied(a.r.svc.DataDir())
+	if err != nil {
+		return "", err
+	}
+	if differs := codexProfileDiffers(read.Config, thread, denied); differs != "" {
+		return fmt.Sprintf(a.e.modeNotPinned, differs), nil
+	}
+	return "", nil
+}
+
+// codexConfigRead is a Codex app-server's answer to config/read: the settings in effect, and the
+// layers that they come from.
+type codexConfigRead struct {
+	Config codexConfig `json:"config"`
+	Layers []struct {
+		Name struct {
+			Type           string `json:"type"`
+			DotCodexFolder string `json:"dotCodexFolder"`
+		} `json:"name"`
+		// DisabledReason is nil for a layer that Codex uses.
+		DisabledReason any `json:"disabledReason"`
+	} `json:"layers"`
+}
+
+// projectFolder returns the first .codex folder of a project that Codex uses, if there is one. Its
+// layer is there even when the folder has no config.toml: rules and hooks count too.
+func (r codexConfigRead) projectFolder() (string, bool) {
+	for _, l := range r.Layers {
+		if l.Name.Type == "project" && l.DisabledReason == nil {
+			return l.Name.DotCodexFolder, true
+		}
+	}
+	return "", false
 }
 
 // codexConfig is what a Codex app-server's config/read reports of the settings of Handful's
@@ -251,30 +317,10 @@ type codexThread struct {
 	} `json:"activePermissionProfile"`
 }
 
-// codexProfileDiffers asks the app-server on conn about a session in cwd, and returns the first
-// setting that differs from Handful's profile for dataDir, with the value that Codex reported;
-// "" when none does.
-func codexProfileDiffers(ctx context.Context, conn *acpConn, cwd, version, dataDir string) (string, error) {
-	var ignored json.RawMessage
-	initialize := map[string]any{"clientInfo": map[string]string{"name": "handful", "title": "Handful", "version": version}, "capabilities": map[string]bool{"experimentalApi": true}}
-	if err := conn.call(ctx, "initialize", initialize, &ignored); err != nil {
-		return "", err
-	}
-	var read struct {
-		Config codexConfig `json:"config"`
-	}
-	if err := conn.call(ctx, "config/read", map[string]any{"cwd": cwd}, &read); err != nil {
-		return "", err
-	}
-	var thread codexThread
-	if err := conn.call(ctx, "thread/start", map[string]any{"cwd": cwd, "ephemeral": true}, &thread); err != nil {
-		return "", err
-	}
-	denied, err := codexDenied(dataDir)
-	if err != nil {
-		return "", err
-	}
-	c, profile := read.Config, read.Config.Permissions[codexProfile]
+// codexProfileDiffers returns the first setting of c or thread that differs from Handful's profile
+// with a deny of each path in denied, with the value that Codex reported; "" when none does.
+func codexProfileDiffers(c codexConfig, thread codexThread, denied []string) string {
+	profile := c.Permissions[codexProfile]
 	settings := []struct {
 		name       string
 		have, want any
@@ -293,15 +339,15 @@ func codexProfileDiffers(ctx context.Context, conn *acpConn, cwd, version, dataD
 	}
 	for _, s := range settings {
 		if have := jsonText(s.have); have != jsonText(s.want) {
-			return s.name + " " + truncate(have, 200), nil
+			return s.name + " " + truncate(have, 200)
 		}
 	}
-	return filesystemDiffers(profile.Filesystem, denied), nil
+	return filesystemDiffers(profile.Filesystem, denied)
 }
 
 // filesystemDiffers returns the first entry of the profile's filesystem table that differs from
-// a deny of each path in denied, or that gives access to another path; "" when none does. Its
-// entries that are not access ("glob_scan_max_depth") don't count.
+// a deny of each path in denied, or that is anything but a deny of another path, such as a table of
+// the access to what a folder holds; "" when none does. "glob_scan_max_depth" is not a path.
 func filesystemDiffers(filesystem map[string]any, denied []string) string {
 	for _, p := range denied {
 		if filesystem[p] != "deny" {
@@ -309,8 +355,8 @@ func filesystemDiffers(filesystem map[string]any, denied []string) string {
 		}
 	}
 	for _, p := range slices.Sorted(maps.Keys(filesystem)) {
-		if access, ok := filesystem[p].(string); ok && access != "deny" {
-			return fmt.Sprintf("permissions.handful.filesystem %q %s", p, jsonText(access))
+		if p != "glob_scan_max_depth" && filesystem[p] != "deny" {
+			return fmt.Sprintf("permissions.handful.filesystem %q %s", p, truncate(jsonText(filesystem[p]), 200))
 		}
 	}
 	return ""
@@ -326,19 +372,24 @@ func jsonText(v any) string {
 }
 
 // codexInput reads a tool call of codex-acp: a command in command, or a call of an MCP tool,
-// marked in _meta, whose input names the server, the tool and its arguments.
+// marked in _meta, whose input names the server, the tool and its arguments. An approval that names
+// no call names only the server; its whole input, with the question, stands for the arguments.
 func codexInput(tc acpToolCall) acpInput {
 	var in struct {
-		Command   string          `json:"command"`
-		Server    string          `json:"server"`
-		Tool      string          `json:"tool"`
-		Arguments json.RawMessage `json:"arguments"`
+		Command    string          `json:"command"`
+		Server     string          `json:"server"`
+		Tool       string          `json:"tool"`
+		Arguments  json.RawMessage `json:"arguments"`
+		ServerName string          `json:"serverName"`
 	}
 	if json.Unmarshal(tc.RawInput, &in) != nil {
 		return acpInput{}
 	}
-	if !tc.Meta.IsMCPToolCall || in.Server == "" || in.Tool == "" {
-		return acpInput{Command: in.Command}
+	if tc.Meta.IsMCPToolCall && in.Server != "" && in.Tool != "" {
+		return acpInput{MCP: acpMCPCall{Server: in.Server, Tool: in.Tool, Arguments: in.Arguments}}
 	}
-	return acpInput{MCP: acpMCPCall{Server: in.Server, Tool: in.Tool, Arguments: in.Arguments}}
+	if tc.MCPApproval && in.ServerName != "" {
+		return acpInput{MCP: acpMCPCall{Server: in.ServerName, Arguments: tc.RawInput}}
+	}
+	return acpInput{Command: in.Command}
 }

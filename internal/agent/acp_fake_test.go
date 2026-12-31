@@ -434,7 +434,9 @@ func (f *fakeACP) codexTools() {
 	ls := map[string]any{"sessionUpdate": "tool_call", "toolCallId": "c3", "kind": "execute", "title": "ls", "status": "in_progress", "rawInput": map[string]any{"command": "ls", "cwd": cwd}}
 	f.update(ls)
 	f.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "c3", "_meta": map[string]any{"terminal_output_delta": map[string]string{"data": "notes.txt\n", "terminal_id": "c3"}}})
-	f.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "c3", "status": "completed", "_meta": map[string]any{"terminal_output_delta": map[string]string{"data": "out.txt\n", "terminal_id": "c3"}}})
+	f.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "c3", "status": "completed", "rawOutput": map[string]int{"exit_code": 0}, "_meta": map[string]any{"terminal_output_delta": map[string]string{"data": "out.txt\n", "terminal_id": "c3"}}})
+	f.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "c5", "name": "exec_command", "kind": "read", "title": "List files", "status": "in_progress"})
+	f.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "c5", "status": "completed", "rawOutput": map[string]int{"exit_code": 0}, "_meta": map[string]any{"terminal_output_delta": map[string]string{"data": "notes.txt\n", "terminal_id": "c5"}}})
 	command := map[string]any{"toolCallId": "c4", "kind": "execute", "title": "rm -rf build", "status": "pending", "rawInput": map[string]any{"command": "rm -rf build", "cwd": cwd}}
 	f.update(toolCallUpdate(command))
 	f.request("session/request_permission", map[string]any{"toolCall": command, "options": []any{

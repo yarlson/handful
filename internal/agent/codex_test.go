@@ -201,7 +201,8 @@ func TestABotOnCodexRunsItsTurnInHandfulsProfile(t *testing.T) {
 // M6, M17, AC15, AC16, AC28: Codex's tool calls become Handful's cards and activity rows. A
 // permission request that names its call by id alone is decided on what the call showed when it
 // started: Handful's own tool runs without a card, a connector's tool and a command go to the
-// user, and "Always allow" stays Handful's grant. A command's printed output is its row's output.
+// user, and "Always allow" stays Handful's grant. A command's row shows what it printed, not its
+// exit code, and a listing that names no folder is titled as Codex titles it.
 func TestACodexTurnAsksForToolsThroughHandful(t *testing.T) {
 	t.Parallel()
 	h, _ := newCodexHarness(t, "codex-tools")
@@ -256,6 +257,7 @@ func TestACodexTurnAsksForToolsThroughHandful(t *testing.T) {
 	wantRows := []string{
 		`{"tool":"mcp__docs__search","summary":"{\"query\":\"notes\"}","status":"done","subagent":false,"output":"found"}`,
 		`{"tool":"Bash","summary":"ls","status":"done","subagent":false,"output":"notes.txt\nout.txt"}`,
+		`{"tool":"exec_command","summary":"List files","status":"done","subagent":false,"output":"notes.txt"}`,
 		`{"tool":"Bash","summary":"rm -rf build","status":"error","subagent":false}`,
 	}
 	if !slices.Equal(rows, wantRows) {

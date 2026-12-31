@@ -585,7 +585,7 @@ func (a *acpTurn) toolActivity(ctx context.Context, tc acpToolCall) {
 	tool, _ := cardForm(tc)
 	body := activityBody{Bot: a.act.botName, Tool: cmp.Or(tc.Name, tool, tc.Title), Summary: activitySummary(tc), Status: activityStatus(tc.Status)}
 	if body.Status != "running" {
-		body.Output = truncate(cmp.Or(tc.output(), a.terminal[tc.ID]), maxActivityText)
+		body.Output = truncate(cmp.Or(a.terminal[tc.ID], tc.output()), maxActivityText)
 	}
 	prev, ok := a.act.entries[tc.ID]
 	if !ok {
@@ -612,7 +612,9 @@ func activityStatus(status string) string {
 // activitySummary is a tool call's line in its activity row.
 func activitySummary(tc acpToolCall) string {
 	if tool, input := cardForm(tc); tool != tc.Name {
-		return summarizeToolUse(tool, input)
+		if summary := summarizeToolUse(tool, input); summary != "" {
+			return summary
+		}
 	}
 	return truncate(cmp.Or(tc.In.Summary, tc.Title), 200)
 }

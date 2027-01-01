@@ -69,9 +69,13 @@ var codex = acpEngine{
 // Codex (CODEX_PATH): the Codex that codex-acp brings, with Handful's profile in its settings.
 const codexLauncher = "codex"
 
+// codexSessionConfig is the CODEX_CONFIG of codex-acp, which gives it to each session. codex-acp
+// sends a features table of its own, and that one takes the place of the launcher's features.
+const codexSessionConfig = `{"features":{"exec_permission_approvals":true,"write_stdin_approval":true}}`
+
 // launchCodex writes the bot's Codex launcher in home and returns env for codex-acp: it starts
-// the launcher in Handful's profile, on the bot's own Codex home. CODEX_CONFIG goes, since codex-acp
-// gives it to each session after the launcher's settings.
+// the launcher in Handful's profile, on the bot's own Codex home. The user's CODEX_CONFIG goes, since
+// codex-acp gives it to each session after the launcher's settings.
 func (r *Runner) launchCodex(home string, env []string) ([]string, error) {
 	program, err := exec.LookPath(r.cfg.CodexAcpPath)
 	if err != nil {
@@ -103,7 +107,7 @@ func (r *Runner) launchCodex(home string, env []string) ([]string, error) {
 		name, _, _ := strings.Cut(v, "=")
 		return name == "CODEX_CONFIG" || name == "CODEX_PATH" || name == "INITIAL_AGENT_MODE" || name == envCodexHome
 	})
-	return append(env, "CODEX_PATH="+launcher, "INITIAL_AGENT_MODE="+codexMode, envCodexHome+"="+codexHome), nil
+	return append(env, "CODEX_PATH="+launcher, "INITIAL_AGENT_MODE="+codexMode, "CODEX_CONFIG="+codexSessionConfig, envCodexHome+"="+codexHome), nil
 }
 
 // replaceFile puts an executable file with text at file in one step: another turn of the bot may

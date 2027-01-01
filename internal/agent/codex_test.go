@@ -112,7 +112,7 @@ func TestABotOnCodexRunsItsTurnInHandfulsProfile(t *testing.T) {
 	if info, err := os.Stat(launcher); err != nil || info.Mode().Perm() != 0o700 {
 		t.Errorf("launcher %s: %v, %v; want a program only the user can run", launcher, info, err)
 	}
-	if got, want := h.acpLog(t)[2], "env CODEX_HOME="+filepath.Join(h.dir, "bots", bot.ID, "codex-home")+" CODEX_PATH="+launcher+" INITIAL_AGENT_MODE=permission-profile:handful CODEX_CONFIG="; got != want {
+	if got, want := h.acpLog(t)[2], "env CODEX_HOME="+filepath.Join(h.dir, "bots", bot.ID, "codex-home")+" CODEX_PATH="+launcher+" INITIAL_AGENT_MODE=permission-profile:handful CODEX_CONFIG="+`{"features":{"exec_permission_approvals":true,"write_stdin_approval":true}}`; got != want {
 		t.Errorf("codex-acp environment: %s; want %s", got, want)
 	}
 

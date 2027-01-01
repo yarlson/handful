@@ -45,8 +45,8 @@ test("a state event changes only its chat, and one without chatTurn clears it", 
     { id: "a", running: false, chatTurn: false },
     { id: "b", running: false, chatTurn: false },
   ]
-  const during = withState(bots, { botId: "b", running: true, chatTurn: true })
+  const during = withState({ botId: "b", running: true, chatTurn: true })(bots)
   assert.deepEqual(during, [bots[0], { id: "b", running: true, chatTurn: true }])
-  const older = withState(during, { botId: "b", running: true })
+  const older = withState({ botId: "b", running: true })(during)
   assert.deepEqual(older, [bots[0], { id: "b", running: true, chatTurn: undefined }])
 })

@@ -143,7 +143,7 @@ export function useHandful() {
       if (ev.type === "bots") {
         void refreshBots()
       } else if (ev.type === "state") {
-        setBots((prev) => withState(prev, ev))
+        setBots(withState(ev))
       } else if (ev.type === "pause") {
         setPausedUntil(ev.pausedUntil ?? null)
       } else if (ev.type === "restart") {

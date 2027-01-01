@@ -21,12 +21,11 @@ export function escapeAction(p: EscapePress): "menu" | "browse" | "answer" | "st
   return null
 }
 
-// withState returns the bots after a state event. An event without chatTurn clears the old value.
-export function withState<B extends { id: string }>(
-  bots: B[],
-  ev: { botId: string; running: boolean; chatTurn?: boolean },
-): B[] {
-  return bots.map((b) => (b.id === ev.botId ? { ...b, running: ev.running, chatTurn: ev.chatTurn } : b))
+// withState returns the change that a state event makes to the bots. An event without chatTurn
+// clears the old value.
+export function withState(ev: { botId: string; running: boolean; chatTurn?: boolean }) {
+  return <B extends { id: string }>(bots: B[]): B[] =>
+    bots.map((b) => (b.id === ev.botId ? { ...b, running: ev.running, chatTurn: ev.chatTurn } : b))
 }
 
 // chatTurnRuns tells whether Stop turn has a turn to stop in the chat. running is also true for a

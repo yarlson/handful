@@ -27,6 +27,11 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(runFakeACP(scenario, os.Args[1:], os.Stdin, os.Stdout))
 	}
+	// An engine program that lost FAKE_ACP must not run the tests: each run would start the next.
+	if len(os.Args) < 2 || !strings.HasPrefix(os.Args[1], "-test.") {
+		fmt.Fprintln(os.Stderr, "FAKE_ACP is not set; run the tests with go test")
+		os.Exit(2)
+	}
 	os.Exit(m.Run())
 }
 
@@ -85,7 +90,7 @@ func runFakeACP(scenario string, args []string, in io.Reader, out io.Writer) int
 	f.logf("args %s", strings.Join(args, " "))
 	f.logf("cwd %s", cwd)
 	if f.codex() {
-		f.logf("env CODEX_PATH=%s INITIAL_AGENT_MODE=%s CODEX_CONFIG=%s", os.Getenv("CODEX_PATH"), os.Getenv("INITIAL_AGENT_MODE"), os.Getenv("CODEX_CONFIG"))
+		f.logf("env CODEX_HOME=%s CODEX_PATH=%s INITIAL_AGENT_MODE=%s CODEX_CONFIG=%s", os.Getenv("CODEX_HOME"), os.Getenv("CODEX_PATH"), os.Getenv("INITIAL_AGENT_MODE"), os.Getenv("CODEX_CONFIG"))
 		f.model = "gpt-6.2-sol"
 	}
 	for {
@@ -476,6 +481,23 @@ func (f *fakeACP) codexTools() {
 		map[string]string{"optionId": "cancel", "name": "No, and tell Codex what to do differently", "kind": "reject_once"},
 	}})
 	f.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "c4", "status": "failed"})
+	// A command that reads one file is announced as a read, without its command line.
+	read := func(id string, input map[string]any) {
+		f.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": id, "name": "exec_command", "kind": "read", "title": "Read file 'notes.txt'", "status": "in_progress", "locations": []any{map[string]string{"path": "/srv/notes.txt"}}})
+		f.request("session/request_permission", map[string]any{"toolCall": map[string]any{"toolCallId": id, "title": "Read file 'notes.txt'", "rawInput": input}, "options": []any{
+			map[string]string{"optionId": "allow_once", "name": "Yes, proceed", "kind": "allow_once"},
+			map[string]string{"optionId": "cancel", "name": "No, and tell Codex what to do differently", "kind": "reject_once"},
+		}})
+		f.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed"})
+	}
+	read("c6", map[string]any{"command": "cat notes.txt", "cwd": cwd, "additionalPermissions": map[string]any{
+		"network": map[string]bool{"enabled": true},
+		"fileSystem": map[string]any{"read": nil, "write": []string{"/srv/app"}, "entries": []any{
+			map[string]any{"path": map[string]string{"type": "path", "path": "/srv/app"}, "access": "write"},
+			map[string]any{"path": map[string]string{"type": "glob_pattern", "pattern": "/srv/*.md"}, "access": "read"},
+		}},
+	}})
+	read("c7", map[string]any{"cwd": cwd})
 	f.chunk("Done.")
 }
 
@@ -506,11 +528,15 @@ func (f *fakeACP) codexStandalone() {
 // runFakeAppServer is a Codex app-server for tests: it answers initialize, config/read and
 // thread/start with Handful's profile, whose filesystem table is the one in the -c settings of
 // args. As Codex does, it lists the .codex folder of the working folder as a layer, disabled unless
-// args trust the folder; its config.toml adds an entry for "/outside". It logs its arguments as "app-server args <args>" and each line it gets as "app <- ".
+// args trust the folder; its config.toml adds an entry for "/outside". The user's layer is in
+// CODEX_HOME, and the system's in the folder etc beside the log. A feature is on, and the login in a
+// file, when args say so. It logs its arguments as "app-server args <args>" and each line it gets
+// as "app <- ".
 //
 // Scenarios that change one setting: "codex-never" (approval_policy "never"), "codex-missing"
 // (no deny entry for the first path), "codex-write" (a write entry for "/"), "codex-table" (a table
-// of entries for "/srv"), "codex-sandbox" (a workspace-write thread), "codex-network" (network on);
+// of entries for "/srv"), "codex-sandbox" (a workspace-write thread), "codex-network" (network on),
+// "codex-noaccess" and "codex-notyping" (a feature off), "codex-keychain" (the login in the keychain);
 // "codex-nolayers" lists no layers; "codex-broken" ends at initialize.
 func runFakeAppServer(scenario string, args []string, in io.Reader, out io.Writer) int {
 	log, err := os.OpenFile(os.Getenv("FAKE_ACP_LOG"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
@@ -552,6 +578,10 @@ func runFakeAppServer(scenario string, args []string, in io.Reader, out io.Write
 		sandbox = "workspaceWrite"
 	}
 	network := scenario == "codex-network"
+	store := "auto"
+	if slices.Contains(args, `cli_auth_credentials_store="file"`) && scenario != "codex-keychain" {
+		store = "file"
+	}
 	lines := bufio.NewScanner(in)
 	lines.Buffer(nil, 16<<20)
 	for lines.Scan() {
@@ -574,7 +604,11 @@ func runFakeAppServer(scenario string, args []string, in io.Reader, out io.Write
 				IncludeLayers bool   `json:"includeLayers"`
 			}
 			_ = json.Unmarshal(m.Params, &p)
-			layers := []any{map[string]any{"name": map[string]any{"type": "sessionFlags"}, "disabledReason": nil}}
+			layers := []any{
+				map[string]any{"name": map[string]any{"type": "sessionFlags"}, "disabledReason": nil},
+				map[string]any{"name": map[string]any{"type": "user", "file": filepath.Join(os.Getenv("CODEX_HOME"), "config.toml")}, "disabledReason": nil},
+				map[string]any{"name": map[string]any{"type": "system", "file": filepath.Join(filepath.Dir(log.Name()), "etc", "config.toml")}, "disabledReason": nil},
+			}
 			folder := filepath.Join(p.Cwd, ".codex")
 			if _, err := os.Stat(folder); err == nil {
 				layer := map[string]any{"name": map[string]any{"type": "project", "dotCodexFolder": folder}, "disabledReason": "the folder is not trusted"}
@@ -591,6 +625,11 @@ func runFakeAppServer(scenario string, args []string, in io.Reader, out io.Write
 			}
 			result = map[string]any{"layers": layers, "config": map[string]any{
 				"approval_policy": approval, "approvals_reviewer": "user", "sandbox_mode": nil, "default_permissions": "handful",
+				"cli_auth_credentials_store": store,
+				"features": map[string]bool{
+					"exec_permission_approvals": slices.Contains(args, "features.exec_permission_approvals=true") && scenario != "codex-noaccess",
+					"write_stdin_approval":      slices.Contains(args, "features.write_stdin_approval=true") && scenario != "codex-notyping",
+				},
 				"permissions": map[string]any{"handful": map[string]any{
 					"description": "Handful bot profile", "extends": ":read-only", "workspace_roots": nil, "filesystem": filesystem,
 					"network": map[string]any{"enabled": network, "proxy_url": nil},

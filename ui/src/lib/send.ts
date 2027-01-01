@@ -1,3 +1,4 @@
+import { randomId } from "./random-id"
 import { parseTaskCommand } from "./task-command"
 
 // What the message box does when the user sends: the one place that turns a draft into a
@@ -50,7 +51,7 @@ export function answers(plan: SendPlan): boolean {
 // files and the questions it answers.
 export type DraftNonce = { of: (key: string) => string; sent: () => void }
 
-export function draftNonce(make: () => string = () => crypto.randomUUID()): DraftNonce {
+export function draftNonce(make: () => string = randomId): DraftNonce {
   let draft: string | null = null
   let nonce = make()
   return {

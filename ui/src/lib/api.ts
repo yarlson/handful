@@ -55,6 +55,7 @@ export type Bot = {
   createdAt: number
   updatedAt: number
   running: boolean
+  chatTurn?: boolean // whether Stop turn has a turn to stop in the chat; absent on older servers
   tasks: BackgroundTask[]
 }
 
@@ -365,7 +366,7 @@ export type Connector = {
 export type ServerEvent =
   | { type: "entry"; botId: string; entry: Entry }
   | { type: "run-entry"; botId: string; entry: Entry } // shown only in its event run's transcript
-  | { type: "state"; botId: string; running: boolean }
+  | { type: "state"; botId: string; running: boolean; chatTurn?: boolean }
   | { type: "tasks"; botId: string; tasks: BackgroundTask[] }
   | { type: "bots" }
   | { type: "pause"; pausedUntil?: string }

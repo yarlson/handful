@@ -636,3 +636,18 @@ test("a tool row with output is a button that says whether it is expanded; one w
   assert.notInclude(plain, "lucide-chevron-right")
   assert.include(plain, ">ls</span>")
 })
+
+test("a room shows Stop turn only while its chat has a turn to stop, and Stop while anything runs", () => {
+  const boardOnly = chatPage({ ...room, running: true, chatTurn: false }, [])
+  assert.include(boardOnly, 'aria-label="Stop"')
+  assert.notInclude(boardOnly, "Stop turn")
+  const answering = chatPage({ ...room, running: true, chatTurn: true }, [])
+  assert.include(answering, 'aria-label="Stop"')
+  assert.include(answering, "Stop turn")
+  assert.notInclude(chatPage({ ...room, running: false, chatTurn: false }, []), "Stop")
+})
+
+test("the message box works outside a secure context, where crypto has no randomUUID", () => {
+  vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) })
+  assert.include(chatPage(solo, []), 'id="composer-input"')
+})

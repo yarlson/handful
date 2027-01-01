@@ -4219,7 +4219,7 @@ func TestAStateReadBeforeATurnStartsIsNotPublishedAfterIt(t *testing.T) {
 	var mu sync.Mutex
 	var published []bool
 	started := make(chan struct{})
-	r.publish = func(id string, running bool) {
+	r.publish = func(id string, running, _ bool) {
 		if id != bot.ID {
 			return
 		}
@@ -4229,7 +4229,7 @@ func TestAStateReadBeforeATurnStartsIsNotPublishedAfterIt(t *testing.T) {
 			go func() {
 				r.mu.Lock()
 				r.running[bot.ID] = runningTurn{cancel: func(error) {}}
-				r.publish(bot.ID, true)
+				r.publish(bot.ID, true, true)
 				r.mu.Unlock()
 				close(started)
 			}()

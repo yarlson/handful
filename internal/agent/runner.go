@@ -71,7 +71,7 @@ type Runner struct {
 	// os.Environ, which tests replace because they run in parallel.
 	environ func() []string
 	// publish sends a working state; tests watch it.
-	publish func(id string, running bool)
+	publish func(id string, running, chatTurn bool)
 
 	mu       sync.Mutex
 	running  map[string]runningTurn // bot id -> its running turn
@@ -390,27 +390,48 @@ func (r *Runner) Interrupt(ctx context.Context, id string) (bool, error) {
 // It returns false when no such turn was running.
 func (r *Runner) StopTurn(id string) bool {
 	r.mu.Lock()
-	var cancels []context.CancelCauseFunc
-	for botID, rt := range r.running {
-		if !rt.board && (rt.roomID == id || rt.roomID == "" && botID == id) {
-			cancels = append(cancels, rt.cancel)
-		}
-	}
-	var waking []*session
-	for _, s := range r.sessions {
-		if s.waking && !s.taskStopped && s.key.transcript() == id {
-			s.taskStopped = true
-			waking = append(waking, s)
-		}
+	cancels, waking := r.chatTurnsLocked(id)
+	for _, s := range waking {
+		s.taskStopped = true
 	}
 	r.mu.Unlock()
 	for _, c := range cancels {
 		c(errTurnStopped)
 	}
 	for _, s := range waking {
+		r.publishState(s.key.botID, s.key.roomID)
 		r.stopTaskTurn(s)
 	}
 	return len(cancels) > 0 || len(waking) > 0
+}
+
+// ChatTurn reports whether StopTurn has a turn to stop in the chat of a bot or a room.
+func (r *Runner) ChatTurn(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.chatTurnLocked(id)
+}
+
+func (r *Runner) chatTurnLocked(id string) bool {
+	cancels, waking := r.chatTurnsLocked(id)
+	return len(cancels) > 0 || len(waking) > 0
+}
+
+// chatTurnsLocked returns the turns that StopTurn stops in the chat of a bot or a room: the
+// cancel functions of its conversation turns, and the sessions whose task turn no StopTurn has
+// stopped yet. r.mu is held.
+func (r *Runner) chatTurnsLocked(id string) (cancels []context.CancelCauseFunc, waking []*session) {
+	for botID, rt := range r.running {
+		if !rt.board && (rt.roomID == id || rt.roomID == "" && botID == id) {
+			cancels = append(cancels, rt.cancel)
+		}
+	}
+	for _, s := range r.sessions {
+		if s.waking && !s.taskStopped && s.key.transcript() == id {
+			waking = append(waking, s)
+		}
+	}
+	return cancels, waking
 }
 
 // StopRun ends event run id at once: a queued run is cancelled, and a running run's turn and
@@ -472,9 +493,13 @@ func (r *Runner) stopSessions() {
 func (r *Runner) publishState(botID, roomID string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.publish(botID, r.botBusyLocked(botID) || r.roomBusyLocked(botID))
+	r.publishStateLocked(botID, roomID)
+}
+
+func (r *Runner) publishStateLocked(botID, roomID string) {
+	r.publish(botID, r.botBusyLocked(botID) || r.roomBusyLocked(botID), r.chatTurnLocked(botID))
 	if roomID != "" {
-		r.publish(roomID, r.botBusyLocked(roomID) || r.roomBusyLocked(roomID))
+		r.publish(roomID, r.botBusyLocked(roomID) || r.roomBusyLocked(roomID), r.chatTurnLocked(roomID))
 	}
 }
 
@@ -572,10 +597,7 @@ func (r *Runner) activeLocked() int {
 func (r *Runner) startLocked(ctx context.Context, t core.Turn) {
 	turnCtx, cancel := context.WithCancelCause(ctx)
 	r.running[t.BotID] = runningTurn{id: t.ID, cancel: cancel, roomID: t.RoomID, work: stepTurn(t), goalID: t.GoalID, board: boardTurn(t), event: t.Event, since: time.Now()}
-	r.publish(t.BotID, true)
-	if t.RoomID != "" {
-		r.publish(t.RoomID, true)
-	}
+	r.publishStateLocked(t.BotID, t.RoomID)
 	r.wg.Go(func() {
 		defer cancel(nil)
 		r.execute(turnCtx, t)

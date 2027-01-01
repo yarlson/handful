@@ -1110,8 +1110,10 @@ func (s *Service) RecoverAfterRestart(ctx context.Context) error {
 	return nil
 }
 
-func (s *Service) PublishState(botID string, running bool) {
-	s.hub.Publish(Event{Type: "state", BotID: botID, Running: &running})
+// PublishState sends whether a turn of a bot or in a room runs, and whether Stop turn has a turn
+// to stop in its chat.
+func (s *Service) PublishState(botID string, running, chatTurn bool) {
+	s.hub.Publish(Event{Type: "state", BotID: botID, Running: &running, ChatTurn: &chatTurn})
 }
 
 // PublishTasks sends the background tasks shown in a bot's chat or a room.

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -164,16 +165,16 @@ func TestEnginesSayWhichProgramsTheServerFinds(t *testing.T) {
 	}
 }
 
-// A change of engine waits for a bot that works: the server refuses it while
-// a turn runs.
-func TestAChangeOfEngineIsRefusedWhileTheBotWorks(t *testing.T) {
+// workingBot starts a server whose bot Ana runs a turn in Ana's own chat.
+func workingBot(t *testing.T) (h http.Handler, svc *core.Service, runner *agent.Runner, ana core.Bot) {
+	t.Helper()
 	dir := t.TempDir()
 	conn, err := dbtest.Open(context.Background(), filepath.Join(dir, "handful.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	svc, err := core.New(conn, dir, time.UTC)
+	svc, err = core.New(conn, dir, time.UTC)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,14 +183,14 @@ func TestAChangeOfEngineIsRefusedWhileTheBotWorks(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	runner := agent.NewRunner(svc, agent.Config{ClaudePath: claude, MCPURL: "http://127.0.0.1:1/mcp"}, log)
+	runner = agent.NewRunner(svc, agent.Config{ClaudePath: claude, MCPURL: "http://127.0.0.1:1/mcp"}, log)
 	ctx, cancel := context.WithCancel(context.Background())
 	stopped := make(chan struct{})
 	go func() { runner.Run(ctx); close(stopped) }()
 	t.Cleanup(func() { cancel(); <-stopped })
-	h := New(svc, runner, nil, log, WithKey(testKey, "/data/ui-key"))
+	h = New(svc, runner, nil, log, WithKey(testKey, "/data/ui-key"))
 
-	ana, err := svc.CreateBot(ctx, "Ana", "")
+	ana, err = svc.CreateBot(ctx, "Ana", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,6 +201,14 @@ func TestAChangeOfEngineIsRefusedWhileTheBotWorks(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	return h, svc, runner, ana
+}
+
+// A change of engine waits for a bot that works: the server refuses it while
+// a turn runs.
+func TestAChangeOfEngineIsRefusedWhileTheBotWorks(t *testing.T) {
+	ctx := context.Background()
+	h, svc, runner, ana := workingBot(t)
 	rec := do(h, "PATCH", "/api/bots/"+ana.ID, `{"engine":"codex"}`, jsonHeader)
 	const want = "Ana is working or has background tasks running. Wait for them to end, or stop them, then change its engine."
 	if got := decodeEngineBot(t, rec.Body.Bytes()); rec.Code != http.StatusConflict || got.Error != want {
@@ -213,5 +222,27 @@ func TestAChangeOfEngineIsRefusedWhileTheBotWorks(t *testing.T) {
 	}
 	if _, err := runner.Interrupt(ctx, ana.ID); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The bot list always tells whether Stop turn has a turn to stop: a page that finds no chatTurn
+// takes running for it.
+func TestTheBotListTellsWhetherStopTurnHasATurnToStop(t *testing.T) {
+	h, _, runner, ana := workingBot(t)
+	if rec := do(h, "GET", "/api/bots", "", nil); !strings.Contains(rec.Body.String(), `"running":true,"chatTurn":true`) {
+		t.Fatalf("bots while Ana works = %s; want chatTurn true", rec.Body)
+	}
+	if _, err := runner.Interrupt(context.Background(), ana.ID); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for runner.Active(ana.ID) {
+		if time.Now().After(deadline) {
+			t.Fatal("Ana's turn never ended")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if rec := do(h, "GET", "/api/bots", "", nil); !strings.Contains(rec.Body.String(), `"running":false,"chatTurn":false`) {
+		t.Fatalf("bots after Ana's turn = %s; want chatTurn false", rec.Body)
 	}
 }

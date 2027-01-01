@@ -336,6 +336,7 @@ func decodeLimited(r *http.Request, v any, limit int64) error {
 type botView struct {
 	core.Bot
 	Running   bool                  `json:"running"`
+	ChatTurn  bool                  `json:"chatTurn"` // whether Stop turn has a turn to stop in the chat
 	Tasks     []core.BackgroundTask `json:"tasks"`
 	Effective *core.Effective       `json:"effective,omitempty"` // a bot's values in its direct chat
 	ConfigDir string                `json:"configDir,omitempty"` // a bot's own Claude Code folder
@@ -343,7 +344,7 @@ type botView struct {
 }
 
 func (s *server) view(b core.Bot) botView {
-	v := botView{Bot: b, Running: s.runner.Running(b.ID), Tasks: s.runner.Tasks(b.ID)}
+	v := botView{Bot: b, Running: s.runner.Running(b.ID), ChatTurn: s.runner.ChatTurn(b.ID), Tasks: s.runner.Tasks(b.ID)}
 	if !b.IsRoom() {
 		e := s.effective(b, nil, "")
 		v.Effective = &e

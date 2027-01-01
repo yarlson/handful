@@ -75,7 +75,9 @@ import {
   type Step,
 } from "@/lib/history"
 import { offeredSkills } from "@/lib/skills"
-import { escapeAction, turnStoppable } from "@/lib/escape"
+import { chatTurnRuns, escapeAction, turnStoppable } from "@/lib/escape"
+import { randomId } from "@/lib/random-id"
+import { sendStop } from "@/lib/stop"
 import { CREATE_SETUP, setupProposal, type SetupProposal } from "@/lib/setup"
 import { Badge } from "@/components/ui/badge"
 import { Button, touchArea } from "@/components/ui/button"
@@ -1428,10 +1430,7 @@ function Composer({
   const [stopping, setStopping] = useState(false)
   const stopTurn = () => {
     setStopping(true)
-    api
-      .stopTurn(bot.id)
-      .catch((e: Error) => setError(`Could not stop the turn: ${e.message}`))
-      .finally(() => setStopping(false))
+    void sendStop(() => api.stopTurn(bot.id), "the turn", setError).then(() => setStopping(false))
   }
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     // keyCode 229 is a key an IME takes, in browsers that don't set isComposing on it.
@@ -1443,7 +1442,7 @@ function Composer({
         menuOpen: open,
         browsing: browse !== null,
         answering: answering !== null,
-        running: bot.running,
+        running: chatTurnRuns(bot),
         stopping,
       })
       if (action) e.preventDefault()
@@ -1672,7 +1671,7 @@ function Composer({
                 className="max-md:size-11"
                 aria-label={bot.running ? "Stop" : "Stop background tasks"}
                 title={bot.running ? "Stop" : "Stop background tasks"}
-                onClick={() => void api.interrupt(bot.id)}
+                onClick={() => void sendStop(() => api.interrupt(bot.id), "the work", setError)}
               >
                 <Square />
               </Button>
@@ -2068,7 +2067,7 @@ export function Chat({
     updateMedia(bot.id, (list) => [
       ...list,
       ...media.map((file) => ({
-        key: crypto.randomUUID(),
+        key: randomId(),
         file,
         url: URL.createObjectURL(file),
       })),

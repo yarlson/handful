@@ -11,6 +11,7 @@ import {
   type LinkEvent,
 } from "./connection"
 import { ChatWindows } from "./chat-windows"
+import { withState } from "./escape"
 import { announceRunEntry } from "./runs"
 import { phoneSession } from "./session"
 import { transcriptStep, type TranscriptEvent, type TranscriptStatus } from "./transcript"
@@ -142,7 +143,7 @@ export function useHandful() {
       if (ev.type === "bots") {
         void refreshBots()
       } else if (ev.type === "state") {
-        setBots((prev) => prev.map((b) => (b.id === ev.botId ? { ...b, running: ev.running } : b)))
+        setBots((prev) => withState(prev, ev))
       } else if (ev.type === "pause") {
         setPausedUntil(ev.pausedUntil ?? null)
       } else if (ev.type === "restart") {

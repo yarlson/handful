@@ -31,7 +31,7 @@ const code = "rounded bg-fill px-1 py-0.5 font-mono text-[0.875em]";
 			<li>
 				<span class={term}>What you connect.</span> A connector that you add in <code class={code}>~/.handful/connectors.json</code> gives bots the tools of that server.
 			</li>
-			<li><span class={term}>What bots do.</span> A bot searches the web without asking. A command that you approve can go anywhere you can.</li>
+			<li><span class={term}>What bots do.</span> A bot searches the web without asking. On Claude Code and Antigravity, a command that you approve can go anywhere you can. On Codex, a command that you approve has network access only when its card asks for it.</li>
 			<li>
 				<span class={term}>Phone access, when you turn it on.</span> It is off by default. Turned on, it opens a second address on this computer for a proxy: a Cloudflare Tunnel or Tailscale. With a Cloudflare Tunnel, Cloudflare sees your chats and approvals.
 			</li>
@@ -60,8 +60,8 @@ const code = "rounded bg-fill px-1 py-0.5 font-mono text-[0.875em]";
 		<p class="mt-4 text-pretty text-base text-ink">Handful has no account or login. It is safe only on a computer that one person uses.</p>
 		<ul class={`${list} list-disc pl-5`}>
 			<li>It listens on loopback only, and it rejects requests from other hosts and other web origins.</li>
-			<li>Every write to the local API needs a key that Handful keeps in <code class={code}>~/.handful/ui-key</code>. The key stops code that does not know about it. Bots run as your user and can read the key, so it does not stop a bot, or a script that a command you approve runs, that sets out to use it.</li>
-			<li>Bots run as your user. A command that you approve can do anything that you can do, so read each card. Commits, pull requests and comments that a bot makes come from your accounts.</li>
+			<li>Every write to the local API needs a key that Handful keeps in <code class={code}>~/.handful/ui-key</code>. The key stops code that does not know about it. On Claude Code and Antigravity, a command that you approve can read the key, so the key does not stop a bot, or a script that such a command runs, that sets out to use it. On Codex, no command can read it.</li>
+			<li>Bots run as your user. On Claude Code and Antigravity, a command that you approve can do anything that you can do. On Codex, it stays in a sandbox: it can still change and delete your files, but it has network access only when its card asks for it. Read each card. Commits, pull requests and comments that a bot makes come from your accounts.</li>
 			<li>Bots are not isolated from each other. Reading files needs no approval and has no path limit. Claude Code's file tools skip Handful's own secrets: the key, the connector tokens and the database. An approved Bash command can still read them. For a bot on Antigravity, Handful refuses a file read or search that names one of these secrets by its path, but shows you a card when the path starts with <code class={code}>~</code> or the bot names no path. A command that you approve on Antigravity can still read them. A bot on Codex runs every command in a sandbox that cannot read them, even a command that you approve.</li>
 			<li>A team keeps its members' work in one place. It is not a security boundary.</li>
 		</ul>

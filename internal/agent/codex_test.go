@@ -45,7 +45,7 @@ func newCodexHarness(t *testing.T, scenario string) (*harness, string) {
 		t.Fatal(err)
 	}
 	h.runner.cfg.CodexAcpPath = filepath.Join(bin, "codex-acp")
-	h.env = append(h.env, "PATH="+bin+":"+os.Getenv("PATH"), `CODEX_CONFIG={"approval_policy":"never"}`, "CODEX_PATH=/usr/bin/false", "INITIAL_AGENT_MODE=agent")
+	h.env = append(h.env, "CODEX_HOME="+filepath.Join(root, "user-codex"), "PATH="+bin+":"+os.Getenv("PATH"), `CODEX_CONFIG={"approval_policy":"never"}`, "CODEX_PATH=/usr/bin/false", "INITIAL_AGENT_MODE=agent")
 	return h, bundled
 }
 
@@ -100,7 +100,11 @@ func TestABotOnCodexRunsItsTurnInHandfulsProfile(t *testing.T) {
 		` -c 'permissions.handful.filesystem={` + strings.Join(denied, ",") + `}'` +
 		` -c 'default_permissions="handful"'` +
 		` -c 'approval_policy="on-request"'` +
-		` -c 'approvals_reviewer="user"'` + "\n"
+		` -c 'approvals_reviewer="user"'` +
+		` -c 'features.exec_permission_approvals=true'` +
+		` -c 'features.write_stdin_approval=true'` +
+		` -c 'suppress_unstable_features_warning=true'` +
+		` -c 'cli_auth_credentials_store="file"'` + "\n"
 	data, err := os.ReadFile(launcher)
 	if err != nil || string(data) != want {
 		t.Errorf("launcher = %q, %v; want %q", data, err, want)
@@ -108,7 +112,7 @@ func TestABotOnCodexRunsItsTurnInHandfulsProfile(t *testing.T) {
 	if info, err := os.Stat(launcher); err != nil || info.Mode().Perm() != 0o700 {
 		t.Errorf("launcher %s: %v, %v; want a program only the user can run", launcher, info, err)
 	}
-	if got, want := h.acpLog(t)[2], "env CODEX_PATH="+launcher+" INITIAL_AGENT_MODE=permission-profile:handful CODEX_CONFIG="; got != want {
+	if got, want := h.acpLog(t)[2], "env CODEX_HOME="+filepath.Join(h.dir, "bots", bot.ID, "codex-home")+" CODEX_PATH="+launcher+" INITIAL_AGENT_MODE=permission-profile:handful CODEX_CONFIG="; got != want {
 		t.Errorf("codex-acp environment: %s; want %s", got, want)
 	}
 
@@ -202,8 +206,9 @@ func TestABotOnCodexRunsItsTurnInHandfulsProfile(t *testing.T) {
 // M6, M17, AC15, AC16, AC28: Codex's tool calls become Handful's cards and activity rows. A
 // permission request that names its call by id alone is decided on what the call showed when it
 // started: Handful's own tool runs without a card, a connector's tool and a command go to the
-// user, and "Always allow" stays Handful's grant. A command's row shows what it printed, not its
-// exit code, and a listing that names no folder is titled as Codex titles it.
+// user, and "Always allow" stays Handful's grant. A command that Codex announced as a read goes to
+// the user too, and its card shows the command line and the access it asks for. A command's row shows
+// what it printed, not its exit code, and a listing that names no folder is titled as Codex titles it.
 func TestACodexTurnAsksForToolsThroughHandful(t *testing.T) {
 	t.Parallel()
 	h, _ := newCodexHarness(t, "codex-tools")
@@ -216,6 +221,8 @@ func TestACodexTurnAsksForToolsThroughHandful(t *testing.T) {
 	for _, c := range []struct{ tool, input, decision string }{
 		{"mcp__docs__search", `{"query":"notes"}`, core.DecisionAlways},
 		{"Bash", `{"command":"rm -rf build","description":""}`, core.DecisionDeny},
+		{"Bash", `{"command":"cat notes.txt","description":"Asks for access: network, write /srv/app, read {\"pattern\":\"/srv/*.md\",\"type\":\"glob_pattern\"}"}`, core.DecisionOnce},
+		{"Read", `{"file_path":"/srv/notes.txt"}`, core.DecisionDeny},
 	} {
 		card := h.waitEntry(t, bot.ID, func(e core.Entry) bool {
 			return e.Kind == core.KindApproval && bodyField(e, "status") == "pending"
@@ -232,6 +239,8 @@ func TestACodexTurnAsksForToolsThroughHandful(t *testing.T) {
 	}
 	want := []string{
 		`session/request_permission {"outcome":{"optionId":"allow_once","outcome":"selected"}}`,
+		`session/request_permission {"outcome":{"optionId":"allow_once","outcome":"selected"}}`,
+		`session/request_permission {"outcome":{"optionId":"cancel","outcome":"selected"}}`,
 		`session/request_permission {"outcome":{"optionId":"allow_once","outcome":"selected"}}`,
 		`session/request_permission {"outcome":{"optionId":"cancel","outcome":"selected"}}`,
 	}
@@ -260,6 +269,8 @@ func TestACodexTurnAsksForToolsThroughHandful(t *testing.T) {
 		`{"tool":"Bash","summary":"ls","status":"done","subagent":false,"output":"notes.txt\nout.txt"}`,
 		`{"tool":"exec_command","summary":"List files","status":"done","subagent":false,"output":"notes.txt"}`,
 		`{"tool":"Bash","summary":"rm -rf build","status":"error","subagent":false}`,
+		`{"tool":"exec_command","summary":"/srv/notes.txt","status":"done","subagent":false}`,
+		`{"tool":"exec_command","summary":"/srv/notes.txt","status":"done","subagent":false}`,
 	}
 	if !slices.Equal(rows, wantRows) {
 		t.Errorf("activity rows =\n%s\nwant\n%s", strings.Join(rows, "\n"), strings.Join(wantRows, "\n"))
@@ -348,9 +359,11 @@ func TestACodexTurnThatCantRunSaysWhy(t *testing.T) {
 		noBundled, noSession    bool
 		// projectFile is a file in the .codex folder of the bot's working folder.
 		projectFile string
+		// systemFile is a file in the folder of the system's Codex settings.
+		systemFile string
 	}{
 		{scenario: "codex-old", want: "<codex-acp> 2.12.1 is too old for Handful. Update it to 2.13.0 or later, then try again.", noSession: true},
-		{scenario: "codex-signedout", want: "This bot is not signed in to Codex. Run codex login in a terminal, then try again. With an API key, run printenv OPENAI_API_KEY | codex login --with-api-key. Codex said: Authentication required"},
+		{scenario: "codex-signedout", want: "This bot is not signed in to Codex. Run codex login in a terminal, then try again. With an API key, run printenv OPENAI_API_KEY | codex login --with-api-key. Bots can't use a login that Codex keeps in the keychain: if yours is there, set cli_auth_credentials_store = \"file\" in ~/.codex/config.toml and run codex login again. Codex said: Authentication required"},
 		{scenario: "codex", program: "handful-test-no-such-codex-acp", want: "Codex is not set up: Handful could not find the program 'handful-test-no-such-codex-acp'. Install it with npm install -g @agentclientprotocol/codex-acp, sign in with codex login, then try again, or switch this bot's engine in its Settings.", noSession: true},
 		{scenario: "codex", noBundled: true, want: "Codex is not set up: Handful could not find the Codex that <adapter> brings (@openai/codex in a node_modules folder above it). Handful needs the codex-acp that npm install -g @agentclientprotocol/codex-acp installs. If yours starts through a version manager, set Codex ACP adapter in Handful's Settings to the full path of the installed program. Then try again, or switch this bot's engine in its Settings.", noSession: true},
 		{scenario: "codex-agentmode", want: strings.Replace(notPinned, "%s", "mode 'agent'", 1)},
@@ -360,12 +373,16 @@ func TestACodexTurnThatCantRunSaysWhy(t *testing.T) {
 		{scenario: "codex-table", want: strings.Replace(notPinned, "%s", `permissions.handful.filesystem "/srv" {"notes":"read"}`, 1), noSession: true},
 		{scenario: "codex", projectFile: "config.toml", want: projectSettings, noSession: true},
 		{scenario: "codex", projectFile: "rules/default.rules", want: projectSettings, noSession: true},
+		{scenario: "codex", systemFile: "rules/team.rules", want: "Handful stopped this turn: the folder <data>/etc/rules holds Codex rules, and they can let a command use the network or change files without asking you. Move or delete that folder, then try again, or switch this bot's engine in its Settings.", noSession: true},
+		{scenario: "codex-noaccess", want: strings.Replace(notPinned, "%s", "features.exec_permission_approvals false", 1), noSession: true},
+		{scenario: "codex-notyping", want: strings.Replace(notPinned, "%s", "features.write_stdin_approval false", 1), noSession: true},
+		{scenario: "codex-keychain", want: strings.Replace(notPinned, "%s", `cli_auth_credentials_store "auto"`, 1), noSession: true},
 		{scenario: "codex-nolayers", want: "Handful stopped this turn: it could not check that Codex runs in Handful's permission profile: Codex did not say which settings files it reads", noSession: true},
 		{scenario: "codex-sandbox", want: strings.Replace(notPinned, "%s", `thread sandbox type "workspaceWrite"`, 1), noSession: true},
 		{scenario: "codex-network", want: strings.Replace(notPinned, "%s", "permissions.handful.network.enabled true", 1), noSession: true},
 		{scenario: "codex-broken", want: "Handful stopped this turn: it could not check that Codex runs in Handful's permission profile: codex: config.toml is broken", noSession: true},
 	} {
-		t.Run(c.scenario+c.program+c.projectFile, func(t *testing.T) {
+		t.Run(c.scenario+c.program+c.projectFile+c.systemFile, func(t *testing.T) {
 			t.Parallel()
 			h, bundled := newCodexHarness(t, c.scenario)
 			adapter, err := filepath.EvalSymlinks(h.runner.cfg.CodexAcpPath)
@@ -383,13 +400,10 @@ func TestACodexTurnThatCantRunSaysWhy(t *testing.T) {
 			bot := h.newEngineBot(t, core.EngineCodex, "Coder", "", "")
 			workspace := h.svc.Workspace(bot.ID)
 			if c.projectFile != "" {
-				file := filepath.Join(workspace, ".codex", c.projectFile)
-				if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(file, nil, 0o600); err != nil {
-					t.Fatal(err)
-				}
+				writeFile(t, filepath.Join(workspace, ".codex", c.projectFile), "")
+			}
+			if c.systemFile != "" {
+				writeFile(t, filepath.Join(h.dir, "etc", c.systemFile), "")
 			}
 			h.start(t)
 			status, errText := h.agyTurn(t, bot.ID, "hi")
@@ -409,8 +423,8 @@ func TestACodexTurnThatCantRunSaysWhy(t *testing.T) {
 			if c.noSession && h.sent(t, "session/new") != nil {
 				t.Errorf("Handful set up a session before it knew that Codex can run in its profile")
 			}
-			if c.projectFile != "" && strings.Contains(strings.Join(h.appLog(t), "\n"), `"thread/start"`) {
-				t.Errorf("Handful started a thread, which starts the MCP servers of the folder's settings")
+			if c.projectFile+c.systemFile != "" && strings.Contains(strings.Join(h.appLog(t), "\n"), `"thread/start"`) {
+				t.Errorf("Handful started a thread, which starts the MCP servers of the settings")
 			}
 		})
 	}

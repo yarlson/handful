@@ -328,6 +328,13 @@ func TestThePromptOfAnACPBotNamesNoClaudeCodeTool(t *testing.T) {
 			}
 		}
 	}
+	access := "explain what you need.\n- A command has no network and can't write files until the user allows it. Ask with sandbox_permissions \"with_additional_permissions\", and name in additional_permissions all that the command needs: network.enabled, and in file_system.write each folder it writes to. To write to a Git repository, name its .git folder too. A command with \"require_escalated\" can write files but still has no network.\n" + wait
+	for _, engine := range []string{core.EngineClaude, core.EngineAntigravity, core.EngineCodex} {
+		got := systemPrompt(promptContext{Bot: core.Bot{ID: "a", Name: "Ana", Engine: engine}, Now: now})
+		if holds, want := strings.Contains(got, access), engine == core.EngineCodex; holds != want || strings.Contains(got, "sandbox_permissions") != want {
+			t.Errorf("the prompt of a bot on %s says how a Codex command asks for access: %v; want %v", engine, holds, want)
+		}
+	}
 	got := systemPrompt(promptContext{Bot: core.Bot{ID: "a", Name: "Ana", Engine: core.EngineClaude}, Now: now})
 	for _, want := range []string{"\nTools named mcp__yargpt__… in older notes are now mcp__handful__….\n", "\n- Run a long command (a build, a test suite, a dev server) with Bash run_in_background, and watch"} {
 		if !strings.Contains(got, want) {

@@ -27,6 +27,9 @@ type acpEngine struct {
 	// do both.
 	appendsPrompt func(capabilities json.RawMessage) bool
 	setupParams   func(instructions, skillsRoot string) map[string]any
+	// asksToRead reports whether the engine asks before it only reads. Another engine's request
+	// about a read is for a command that wants more than the engine's limits allow.
+	asksToRead bool
 	// input reads a tool call's raw input.
 	input func(tc acpToolCall) acpInput
 	// launch, when set, prepares the program's start in home and returns its environment for
@@ -78,6 +81,7 @@ var antigravity = acpEngine{
 	setupParams: func(instructions, _ string) map[string]any {
 		return map[string]any{"_meta": map[string]any{"antigravity": map[string]any{"systemPrompt": map[string]string{"append": instructions}}}}
 	},
+	asksToRead:    true,
 	input:         antigravityInput,
 	mode:          "default",
 	modelOption:   "model",

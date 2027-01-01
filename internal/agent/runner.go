@@ -81,6 +81,8 @@ type Runner struct {
 	wg       sync.WaitGroup
 	done     chan struct{}
 
+	codexHomes sync.Mutex // held while a turn brings its bot's Codex home up to date
+
 	// compacts holds the engines whose latest session listed the command "compact"; guarded by mu.
 	compacts map[string]bool
 

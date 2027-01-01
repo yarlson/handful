@@ -471,7 +471,7 @@ type acpToolContent struct {
 type acpInput struct {
 	// MCP is the MCP tool that the call calls; its Server is empty for any other call.
 	MCP acpMCPCall
-	// Command is the command line of an execute call.
+	// Command is the command line of a call that runs one.
 	Command string
 	// Summary is the engine's own line for the call.
 	Summary string
@@ -686,12 +686,13 @@ func cardForm(tc acpToolCall) (string, json.RawMessage) {
 	if tc.MCPApproval {
 		return "", tc.RawInput
 	}
+	// Codex gives a command that it takes for a read or a search that kind.
+	if tc.Kind == "execute" || tc.In.Command != "" {
+		return "Bash", mustJSON(map[string]string{"command": cmp.Or(tc.In.Command, tc.Title), "description": tc.In.Summary})
+	}
 	file := cmp.Or(tc.paths()...)
 	if tc.Kind == "read" || tc.Kind == "search" {
 		return "Read", mustJSON(map[string]string{"file_path": file})
-	}
-	if tc.Kind == "execute" {
-		return "Bash", mustJSON(map[string]string{"command": cmp.Or(tc.In.Command, tc.Title), "description": tc.In.Summary})
 	}
 	if tc.Kind == "edit" || tc.Kind == "delete" || tc.Kind == "move" {
 		return fileChangeCard(tc, file)
@@ -797,8 +798,9 @@ func (a *acpTurn) merged(tc acpToolCall) acpToolCall {
 	return start
 }
 
-// permits decides on tool call tc. Handful's own tools need no card. A read or a search needs
-// none either when it names what it reads, and is refused when it can reach Handful's secrets.
+// permits decides on tool call tc. Handful's own tools need no card. On an engine that asks to
+// read, a read or a search needs none either when it names what it reads, and is refused when it
+// can reach Handful's secrets.
 // A call with no tool name, such as a question from an MCP server, is refused: a card for it would
 // not say what it allows. Any other call goes to the user's card, under the reviewer rule and the
 // user's grants.
@@ -806,7 +808,7 @@ func (a *acpTurn) permits(ctx context.Context, tc acpToolCall) (bool, error) {
 	if tc.handfuls() {
 		return true, nil
 	}
-	if tc.Kind == "read" || tc.Kind == "search" {
+	if a.e.asksToRead && (tc.Kind == "read" || tc.Kind == "search") {
 		paths := tc.paths()
 		if slices.ContainsFunc(paths, a.secret) {
 			return false, nil

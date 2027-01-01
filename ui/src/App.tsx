@@ -28,9 +28,10 @@ import { MoveNotice } from "@/components/move-notice"
 import { NowChip } from "@/components/board"
 import { AcrossScreen, InboxScreen } from "@/components/tasks"
 import { tasksKey } from "@/lib/tasks"
-import { openSettingsPage, settingsBridge, SettingsPage } from "@/components/settings"
+import { openSettingsPage, SettingsPage } from "@/components/settings"
 import { isSettingsPath, pauseLabel, sectionOfPath } from "@/lib/settings"
 import { UpdatePill, useUpdate } from "@/components/update-pill"
+import { guardUnload, reportUnsaved } from "@/lib/unsaved"
 import { shown } from "@/lib/updates"
 import { WaitingView } from "@/components/questions"
 import { countBadge, waitingCount, waitingKey, type Asked } from "@/lib/questions"
@@ -734,8 +735,9 @@ export function App() {
   }, [])
   // unsaved says a view holds edits that leaving it drops; leave asks before it runs a move then.
   const unsaved = useRef(false)
-  const reportUnsaved = useCallback((u: boolean) => {
+  const setUnsaved = useCallback((u: boolean) => {
     unsaved.current = u
+    reportUnsaved(window, u)
   }, [])
   const [leaving, setLeaving] = useState<(() => void) | null>(null)
   const leave = useCallback((then: () => void) => {
@@ -743,20 +745,11 @@ export function App() {
     else then()
   }, [])
   const discard = () => {
-    unsaved.current = false
+    setUnsaved(false)
     setLeaving(null)
     leaving?.()
   }
-  // A reload or a closed tab asks the browser's own question. The desktop app has none: there it
-  // would cancel the reload without a word.
-  useEffect(() => {
-    if (settingsBridge()) return
-    const onUnload = (e: BeforeUnloadEvent) => {
-      if (unsaved.current) e.preventDefault()
-    }
-    window.addEventListener("beforeunload", onUnload)
-    return () => window.removeEventListener("beforeunload", onUnload)
-  }, [])
+  useEffect(() => guardUnload(window, () => unsaved.current), [])
   const [selected, setSelected] = useState<string | null>(
     () => chatPlace(location.pathname, location.search)?.chat ?? null,
   )
@@ -1600,7 +1593,7 @@ export function App() {
   )
   return (
     <BotHuesProvider bots={bots}>
-      <UnsavedEdits value={reportUnsaved}>{layout}</UnsavedEdits>
+      <UnsavedEdits value={setUnsaved}>{layout}</UnsavedEdits>
     </BotHuesProvider>
   )
 }

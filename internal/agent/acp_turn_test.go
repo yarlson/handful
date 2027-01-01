@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -464,6 +465,29 @@ func TestAnAntigravityTurnAsksForToolsAndReadsFilesThroughHandful(t *testing.T) 
 	}
 	if !slices.Equal(rows, wantRows) {
 		t.Errorf("activity rows =\n%s\nwant\n%s", strings.Join(rows, "\n"), strings.Join(wantRows, "\n"))
+	}
+}
+
+// AC28: the row of a connector's tool names the server and the tool, as its card does.
+func TestAnAntigravityConnectorRowNamesTheServerAndTool(t *testing.T) {
+	t.Parallel()
+	h := newAgyHarness(t, "connectors")
+	bot := h.newAgyBot(t, "Glider", "", "")
+	h.start(t)
+	id, _, err := h.svc.SubmitUserMessage(context.Background(), bot.ID, "work", "n1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, errText := h.turnEnd(t, id); status != "done" {
+		t.Fatalf("turn = %s %q; want done", status, errText)
+	}
+	want := map[string]string{
+		`mcp__probe__spike_codeword {}`: `{"tool":"mcp__probe__spike_codeword","summary":"{}","status":"done","subagent":false,"output":"found"}`,
+		`mcp__docs__search {"q":"x"}`:   `{"tool":"mcp__docs__search","summary":"{\"q\":\"x\"}","status":"done","subagent":false,"output":"found"}`,
+		`call_mcp_tool MCP Tool`:        `{"tool":"call_mcp_tool","summary":"MCP Tool","status":"done","subagent":false,"output":"found"}`,
+	}
+	if got := activityRows(t, h.svc, bot.ID); !maps.Equal(got, want) {
+		t.Errorf("activity rows = %q; want %q", got, want)
 	}
 }
 

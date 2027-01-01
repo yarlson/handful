@@ -4,15 +4,15 @@
 
 Handful is an open-source app that runs personal AI agents, called bots, on your own Mac or Linux computer. Each bot keeps its own chat, memory, routines and files from one conversation to the next. Put a few bots in a team, and a lead decides what they do next.
 
-Handful runs [Claude Code](https://code.claude.com) on your own subscription. There is no Handful account and no Handful cloud: the server, the database and the bots all run on your machine.
+Handful runs [Claude Code](https://code.claude.com), [OpenAI Codex](https://developers.openai.com/codex) or [Google Antigravity](https://antigravity.google) on your own subscription. There is no Handful account and no Handful cloud: the server, the database and the bots all run on your machine.
 
 ![A bot's chat in Handful: the tools it used, its reply, and its memory in the side panel](assets/screenshot.png)
 
-Not affiliated with or endorsed by Anthropic.
+Not affiliated with or endorsed by Anthropic, OpenAI or Google.
 
 ## Install and start
 
-You need macOS or Linux, and the Claude Code CLI, version 2.1.319 or later. Sign in to it, and make sure that `claude` is on your `PATH`.
+You need macOS or Linux, and the Claude Code CLI, version 2.1.319 or later. Sign in to it, and make sure that `claude` is on your `PATH`. For bots on Codex, also install the Codex CLI and its ACP adapter (`npm install -g @agentclientprotocol/codex-acp`, version 2.13.0 or later) and sign in with `codex login`. For bots on Antigravity, install the Antigravity CLI (`agy`), version 1.5.1 or later, and sign in to it.
 
 ### Mac app
 
@@ -88,7 +88,7 @@ Rules for every bot, [connectors](https://handful.dev/docs/connectors/) to exter
 
 ## Good to know
 
-You install Claude Code and sign in to it yourself, and your own Claude Code settings do not reach the bots. After a restart, turns that were running are marked interrupted. Handful keeps all its data in `~/.handful`. [First steps](https://handful.dev/docs/first-steps/#good-to-know) lists these and the usage-limit rules.
+You install Claude Code, and Codex or Antigravity if you want them, and sign in to them yourself. Handful starts the bot's engine on your machine for each turn. Your own Claude Code settings do not reach the bots. Bots on Codex load your personal Codex config, `AGENTS.md`, skills and MCP servers from `~/.codex` and `~/.agents`. Your personal Antigravity rules, skills, MCP servers and hooks in `~/.gemini` do not reach the bots. After a restart, turns that were running are marked interrupted. Handful keeps all its data in `~/.handful`. [First steps](https://handful.dev/docs/first-steps/#good-to-know) lists these and the usage-limit rules.
 
 ## Security
 
@@ -100,11 +100,11 @@ Handful has no login. It is safe only on a computer that one person uses, and on
 - It rejects API POST requests whose body is not JSON.
 - Every change through the API needs Handful's key, from the file `~/.handful/ui-key`. Without it, the request gets 401. Reads need no key. [Handful's key](https://handful.dev/docs/configuration/#handfuls-key) says how to enter it, how a script sends it and how to rotate it.
 
-The key stops only code that doesn't know about it, such as a plain request that a prompt slipped into a bot's command. Bots run as your user, so a bot can read the key file, and so can any script that an approved command runs, without showing on any card. An approved command can also change Handful's database directly.
+The key stops only code that doesn't know about it, such as a plain request that a prompt slipped into a bot's command. Bots run as your user, so a bot on Claude Code or Antigravity can read the key file, and so can any script that its approved command runs, without showing on any card. Such a command can also change Handful's database directly.
 
-Bots run as your user. An approved command can do anything that you can do, so read each approval card before you allow it.
+Bots run as your user. On Claude Code and Antigravity, a command that you approve can do anything that you can do. On Codex, it stays in a sandbox: it can still change and delete your files, but it has network access only when its card asks for it. Read each approval card before you allow it.
 
-Bots are not isolated from each other. Reading files needs no approval and has no path limit. Claude Code's file tools (Read, Grep, Glob) skip Handful's own secrets in the data folder: `ui-key`, `connectors.json`, the tokens in `oauth/`, the per-turn tokens of running bots in `run/`, and the database with its copies (`*.db*` files and `backup/`). A bot can still read them, and any other file, with an approved Bash command, or through a program that such a command runs.
+Bots are not isolated from each other. Reading files needs no approval and has no path limit. Claude Code's file tools (Read, Grep, Glob) skip Handful's own secrets in the data folder: `ui-key`, `connectors.json`, the tokens in `oauth/`, the per-turn tokens of running bots in `run/`, and the database with its copies (`*.db*` files and `backup/`). A bot on Claude Code or Antigravity can still read them, and any other file, with an approved command, or through a program that such a command runs. Handful also keeps these files from the file reads of bots on Antigravity. Bots on Codex run their commands in a Codex sandbox that cannot read these files, not even with a command that you approve.
 
 A team keeps its members' work focused on the team, but it is not a security boundary: a member can still read any file, including other teams' folders.
 

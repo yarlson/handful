@@ -107,7 +107,7 @@ Shared skills are `SKILL.md` files in `~/.handful/skills`. The **Skills** tab of
 - A `/<skill>` later in a message asks the bot to use that skill too.
 - A sent message shows a label for each skill that it names.
 
-Handful sends your text to Claude Code as you wrote it, and Claude Code loads the skill. A plain room does not run skills: there `/<skill>` is text.
+Handful sends your text to Claude Code as you wrote it, and Claude Code loads the skill. A plain room does not run skills: there `/<skill>` is text. A bot on Codex runs `/<skill>` too. A bot on Antigravity runs it only when Antigravity offers the skill as a command; otherwise the text goes to the model as written.
 
 A skill for one bot only goes in the `skills` folder of that bot's Claude Code folder, for example `~/.handful/bots/<bot id>/claude/skills/<skill>/SKILL.md`. The bot's settings show the full path of the folder. A bot's own skill wins over a shared skill with the same name. A new or changed skill applies from the bot's next turn. Skills in `~/.claude/skills` and settings in `~/.claude/settings.json` do not reach bots. To give every bot one of your own skills, link its folder into `~/.handful/skills`, for example `ln -s ~/.claude/skills/<skill> ~/.handful/skills/<skill>`. Skills that Claude Code syncs from your Claude account, such as docx, pdf, pptx and xlsx, load in every bot.
 
@@ -128,11 +128,12 @@ Handful stores artifacts in its database, not in files. Only an artifact's autho
 Open the bot panel, then **Settings**:
 
 - The name, and the **Colour** of the bot's dot. A new bot gets the colour that the fewest bots have.
-- The instructions. They are the file `CLAUDE.md` in the bot's Claude Code folder, `~/.handful/bots/<bot id>/claude/CLAUDE.md`, which Claude Code loads in every turn of the bot. You can also edit the file by hand: the field shows its text when you open the page. A change in the field or in the file applies from the next turn. A bot's own instructions win over the [global instructions](/docs/configuration/#global-instructions).
+- The instructions. They are the file `CLAUDE.md` in the bot's Claude Code folder, `~/.handful/bots/<bot id>/claude/CLAUDE.md`, which Claude Code loads in every turn of the bot. For a bot on Codex or Antigravity, Handful gives the file to the engine in every turn. You can also edit the file by hand: the field shows its text when you open the page. A change in the field or in the file applies from the next turn. A bot's own instructions win over the [global instructions](/docs/configuration/#global-instructions).
+- **Engine**: Claude Code, Codex or Antigravity. See [Engines](#engines).
 - The model and effort (see [Model and effort](/docs/configuration/#model-and-effort)). A change applies from the next turn.
 - How much context the bot carries and how its last turn went, for example "Context: 142k of 200k · last turn: 3 calls, from cache". "rebuilt the cache" means that the turn wrote the bot's context to the cache again, which costs more. That happens after a long pause, and always on the first turn of a fresh context.
 - **Always allowed tools**, each with a × to take it back.
-- **Claude Code folder**, the full path of the bot's own Claude Code folder, with **Copy path**. Its `skills` folder holds the skills that only this bot uses (see [Skills](#skills)). The bot uses the login of your own Claude Code. If a bot says that it is not logged in, run `claude` in a terminal and log in with `/login`. With an API key, set `ANTHROPIC_API_KEY` in the environment that starts Handful.
+- **Claude Code folder**, the full path of the bot's own Claude Code folder, with **Copy path**. Its `skills` folder holds the skills that only this bot uses (see [Skills](#skills)). The bot uses the login of your own Claude Code. If a bot says that it is not logged in, run `claude` in a terminal and log in with `/login`. With an API key, set `ANTHROPIC_API_KEY` in the environment that starts Handful. For a bot on Codex or Antigravity it is the **Bot folder**, and the bot uses the login of your own Codex or Antigravity CLI.
 - "Delete bot", which deletes the bot's chat, its own memory, its routines and its folder. Shared memory and skills stay.
 
 ## Engines

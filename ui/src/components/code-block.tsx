@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react"
 import type { Element, RootContent } from "hast"
 import { Check, Copy, WrapText, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -11,48 +11,54 @@ export function CopyIcon({ state }: { state: CopyState }) {
   return state === "copied" ? <Check /> : state === "failed" ? <X /> : <Copy />
 }
 
-let highlighter: Promise<typeof import("@/lib/highlight")> | undefined
+type Highlighter = typeof import("@/lib/highlight")
 
-// loadHighlighter loads the highlighter once, on the first code block with a language. A failed
-// load leaves the blocks plain, and the next block tries again.
-function loadHighlighter() {
-  highlighter ??= import("@/lib/highlight").catch((e: unknown) => {
-    highlighter = undefined
-    throw e
-  })
-  return highlighter
-}
+let highlighter: Highlighter | undefined
+let loading: Promise<Highlighter> | undefined
 
-function render(nodes: RootContent[]): ReactNode[] {
-  return nodes.map((n, i) =>
-    n.type === "text" ? (
-      n.value
-    ) : n.type === "element" ? (
-      <span key={i} className={[n.properties.className ?? []].flat().join(" ")}>
-        {render(n.children)}
-      </span>
-    ) : null,
+// loadHighlighter loads the highlighter once, on the first code block with a language or the
+// first diff. A failed load leaves them plain, and the next one tries again.
+export function loadHighlighter(): Promise<Highlighter> {
+  loading ??= import("@/lib/highlight").then(
+    (m) => (highlighter = m),
+    (e: unknown) => {
+      loading = undefined
+      throw e
+    },
   )
+  return loading
 }
 
-// useHighlighted is the code marked up for its language, or null until the highlighter has
-// loaded, and for a language it does not know.
-function useHighlighted(code: string, language: string) {
-  const [marked, setMarked] = useState<{ code: string; language: string; nodes: RootContent[] | null }>()
+// useHighlighter is the highlighter, or undefined until it has loaded and while it is not wanted.
+export function useHighlighter(wanted: boolean): Highlighter | undefined {
+  const [loaded, setLoaded] = useState(highlighter)
   useEffect(() => {
-    if (!language) return
+    if (!wanted || loaded) return
     let live = true
     loadHighlighter().then(
       (m) => {
-        if (live) setMarked({ code, language, nodes: m.highlight(code, language) })
+        if (live) setLoaded(m)
       },
       (e: unknown) => console.error("The code highlighter did not load:", e),
     )
     return () => {
       live = false
     }
-  }, [code, language])
-  return marked?.code === code && marked.language === language && marked.nodes ? render(marked.nodes) : null
+  }, [wanted, loaded])
+  return wanted ? loaded : undefined
+}
+
+// renderMarked shows highlighted nodes as spans with the highlighter's classes.
+export function renderMarked(nodes: RootContent[]): ReactNode[] {
+  return nodes.map((n, i) =>
+    n.type === "text" ? (
+      n.value
+    ) : n.type === "element" ? (
+      <span key={i} className={[n.properties.className ?? []].flat().join(" ")}>
+        {renderMarked(n.children)}
+      </span>
+    ) : null,
+  )
 }
 
 // useFade says at which edges a scrolled code block has more code, for the fade there.
@@ -92,7 +98,8 @@ export function CodeBlock({ code, language, children }: { code: string; language
   const [state, copy] = useCopy()
   const pre = useRef<HTMLPreElement>(null)
   const edges = useFade(pre, code, wrap)
-  const marked = useHighlighted(code, language)
+  const highlighter = useHighlighter(language !== "")
+  const marked = useMemo(() => highlighter?.highlight(code, language), [highlighter, code, language])
   return (
     <div className="code-block bg-muted text-foreground rounded-lg border">
       <div className="text-foreground/80 flex items-center gap-1 border-b py-0.5 pr-1 pl-3 text-xs">
@@ -121,7 +128,7 @@ export function CodeBlock({ code, language, children }: { code: string; language
       </div>
       <div className="relative overflow-hidden rounded-b-lg">
         <pre ref={pre} className={cn(wrap && "whitespace-pre-wrap [overflow-wrap:anywhere]")}>
-          {marked ? <code className={`language-${language}`}>{marked}</code> : children}
+          {marked ? <code className={`language-${language}`}>{renderMarked(marked)}</code> : children}
         </pre>
         {!wrap && edges.left && <span aria-hidden className={cn(fade, "left-0 bg-linear-to-r")} />}
         {!wrap && edges.right && <span aria-hidden className={cn(fade, "right-0 bg-linear-to-l")} />}

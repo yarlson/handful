@@ -85,9 +85,8 @@ import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/componen
 import { Textarea } from "@/components/ui/textarea"
 import { FileIcon, MessageFiles } from "@/components/media"
 import { CodeBlock, CopyIcon, onMuted, TableBlock } from "@/components/code-block"
-import { DiffCounts, DiffView } from "@/components/diff"
+import { ChangeDiff, DiffCounts, StoredDiff } from "@/components/diff"
 import { codeLanguage, codeText } from "@/lib/code-block"
-import { changeLines, diffLines } from "@/lib/diff"
 import { decisionLabel, fieldsOf, inputFields, toolTarget } from "@/lib/approval"
 import { copyLabel, useCopy } from "@/components/copy"
 import { BotDot } from "@/components/bot-dot"
@@ -244,7 +243,7 @@ function ActivityRow({
       {open && b.diff ? (
         <div className="mt-1 ml-5">
           {b.diff.hunks ? (
-            <DiffView lines={diffLines(b.diff.hunks)} numbers />
+            <StoredDiff path={b.summary} hunks={b.diff.hunks} />
           ) : (
             <p className="bg-muted text-foreground/70 rounded-md p-2">Diff too large to show</p>
           )}
@@ -554,7 +553,7 @@ function ApprovalInput({ tool, input }: { tool: string; input: unknown }) {
     return (
       <div className="space-y-2">
         <FilePath path={path}>{fields.replace_all === true && <Badge variant="outline">All matches</Badge>}</FilePath>
-        <DiffView lines={changeLines(before, after)} />
+        <ChangeDiff path={path} before={before} after={after} />
       </div>
     )
   }
@@ -562,7 +561,7 @@ function ApprovalInput({ tool, input }: { tool: string; input: unknown }) {
     return (
       <div className="space-y-2">
         <FilePath path={path} />
-        <DiffView lines={changeLines("", content)} />
+        <ChangeDiff path={path} before="" after={content} />
       </div>
     )
   }

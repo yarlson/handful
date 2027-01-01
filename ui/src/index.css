@@ -80,15 +80,16 @@
   --chat-text: 0.875rem;
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
-  /* Code tokens, each at least 4.5:1 on --muted. */
+  /* Code tokens, each at least 4.5:1 on --muted, also under the tints of a diff's lines. */
   --code-comment: oklch(0.439 0 0);
   --code-keyword: oklch(0.491 0.27 292.581);
-  --code-string: oklch(0.527 0.154 150.069);
-  --code-number: oklch(0.555 0.163 48.998);
+  --code-string: oklch(0.477 0.131 150.069);
+  --code-number: oklch(0.51 0.136 48.998);
   --code-title: oklch(0.488 0.243 264.376);
-  --code-type: oklch(0.52 0.105 223.128);
+  --code-type: oklch(0.484 0.089 223.128);
   --code-attr: oklch(0.514 0.222 16.935);
   --code-meta: oklch(0.518 0.253 323.949);
+  --code-deletion: var(--destructive);
 }
 
 :root[data-chat-width="wide"] {
@@ -135,6 +136,7 @@
   --code-type: oklch(0.865 0.127 207.078);
   --code-attr: oklch(0.81 0.117 11.638);
   --code-meta: oklch(0.833 0.145 321.434);
+  --code-deletion: oklch(0.74 0.158 22.216);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -308,7 +310,7 @@
   color: var(--success-foreground);
 }
 .hljs-deletion {
-  color: var(--destructive);
+  color: var(--code-deletion);
 }
 .hljs-section,
 .hljs-strong {

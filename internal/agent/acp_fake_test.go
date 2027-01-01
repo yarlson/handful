@@ -35,7 +35,8 @@ func TestMain(m *testing.M) {
 //
 // Scenarios: "reply" answers "Hello, world."; "tools" makes the tool calls of
 // TestAnAntigravityTurnAsksForToolsAndReadsFilesThroughHandful; "search" makes those of
-// TestAnAntigravityTurnSearchesOnlyWhereHandfulLetsIt; "wait" runs a command until
+// TestAnAntigravityTurnSearchesOnlyWhereHandfulLetsIt; "connectors" makes those of
+// TestAnAntigravityConnectorRowNamesTheServerAndTool; "wait" runs a command until
 // session/cancel; "mute" never answers a prompt; "crash" ends at initialize; "old" reports
 // version 1.4.9; "noversion" reports none; "noappend" can't append to its system prompt; "plan" starts in another mode;
 // "signedout" refuses a session; "swap" runs gemini-4-neon whatever model is set; "unlisted"
@@ -348,6 +349,8 @@ func (f *fakeACP) prompt(m fakeMessage) {
 		f.tools()
 	case "search":
 		f.search()
+	case "connectors":
+		f.connectors()
 	case "codex-tools":
 		f.codexTools()
 	case "codex-standalone":
@@ -423,6 +426,23 @@ func (f *fakeACP) tools() {
 	f.chunk("Done")
 	f.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "t5", "status": "failed", "content": []any{textContent("The user denied it.")}})
 	f.chunk(".")
+}
+
+// connectors makes the calls of the "connectors" scenario through call_mcp_tool, in agy 1.6.6's
+// shape: one of Handful's own tools, two of connectors, and one that names no tool.
+func (f *fakeACP) connectors() {
+	for i, input := range []map[string]any{
+		{"Arguments": map[string]any{"query": "notes"}, "ServerName": "handful", "ToolName": "recall_memory"},
+		{"Arguments": map[string]any{}, "ServerName": "probe", "ToolName": "spike_codeword"},
+		{"Arguments": map[string]any{"q": "x"}, "ServerName": "docs", "ToolName": "search"},
+		{"ServerName": "docs"},
+	} {
+		call := map[string]any{"toolCallId": fmt.Sprintf("m%d", i), "name": "call_mcp_tool", "kind": "execute", "status": "in_progress", "title": "MCP Tool", "rawInput": input}
+		f.update(toolCallUpdate(call))
+		call["sessionUpdate"], call["status"], call["rawOutput"] = "tool_call_update", "completed", "found"
+		f.update(call)
+	}
+	f.chunk("Done.")
 }
 
 // codexTools makes the tool calls of the "codex-tools" scenario, in codex-acp's shapes, in order:

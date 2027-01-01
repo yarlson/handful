@@ -583,9 +583,12 @@ func (a *acpTurn) toolActivity(ctx context.Context, tc acpToolCall) {
 	if tc.handfuls() {
 		return
 	}
-	// A call with no tool name is named as its card would be.
+	// An MCP call, and a call with no tool name, is named as its card would be.
 	tool, _ := cardForm(tc)
-	body := activityBody{Bot: a.act.botName, Tool: cmp.Or(tc.Name, tool, tc.Title), Summary: activitySummary(tc), Status: activityStatus(tc.Status)}
+	if tc.In.MCP.Server == "" {
+		tool = cmp.Or(tc.Name, tool, tc.Title)
+	}
+	body := activityBody{Bot: a.act.botName, Tool: tool, Summary: activitySummary(tc), Status: activityStatus(tc.Status)}
 	if body.Status != "running" {
 		body.Output = truncate(cmp.Or(a.terminal[tc.ID], tc.output()), maxActivityText)
 	}

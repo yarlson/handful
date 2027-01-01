@@ -82,7 +82,7 @@ Claude Code loads the file itself, because every bot works in a folder inside `~
 - To give one bot a file from elsewhere, import it in the bot's own `CLAUDE.md` with a line of `@` and the file's full path, for example `@/Users/me/.handful/rules/review.md`. An import in a file in `~/.handful` of a file outside the bot's working folder does not load.
 - A change applies from each bot's next turn.
 - The `CLAUDE.md` and `AGENTS.md` files and rules in your home folder, in `~/.claude` and in the folders above `~/.handful` do not reach bots. A bot on Codex also loads `AGENTS.md` from `~/.codex` and from the repository root down to its working folder. A bot on Antigravity loads `AGENTS.md` and `GEMINI.md` from its working folder and the folders above it up to a repository root. Your `~/.gemini/` folder does not reach bots.
-- A bot on Codex loads your settings in `~/.codex`. When its working folder has a `.codex` folder, even an empty one, the turn stops, and the chat names the folder to move or delete.
+- A bot on Codex loads your settings in `~/.codex`, but your Codex allow rules and hooks do not apply to it. It also cannot use a Codex login that is kept in the keychain, or an MCP login that is kept in `~/.codex/.credentials.json`. When its working folder has a `.codex` folder, even an empty one, the turn stops, and the chat names the folder to move or delete.
 
 ## config.json
 
@@ -154,6 +154,6 @@ Every change through Handful's API needs Handful's key: any request under `/api/
 - A script sends it in the `X-Handful-Key` header, for example `curl -H "X-Handful-Key: $(cat ~/.handful/ui-key)" …`.
 - To change the key, delete the file and restart Handful. Every browser then asks for the new key.
 
-The key stops code that does not know about it, such as a plain request that a prompt slipped into a bot's command. It is not a wall between bots and Handful. Claude Code's file tools cannot read the key, the sign-in tokens, `connectors.json` or the database. But bots run as your user, so a command that you allow can read all of them, and can change Handful's database. Bots on Antigravity cannot read them with a file tool either. Bots on Codex run their commands in a sandbox that cannot read them; a command that you approve to run outside the sandbox can. See [Security and data](/security/).
+The key stops code that does not know about it, such as a plain request that a prompt slipped into a bot's command. It is not a wall between bots and Handful. Claude Code's file tools cannot read the key, the sign-in tokens, `connectors.json` or the database. But bots run as your user, so a command that you allow can change Handful's database, and a command that you allow to a bot on Claude Code or Antigravity can read all of them. Bots on Antigravity cannot read them with a file tool either. Bots on Codex run their commands in a sandbox that cannot read them, also a command that you allow. See [Security and data](/security/).
 
 A bot that you always allow Bash can change its own skills, instructions and settings, and those of other bots, without a card. Only Write and Edit always ask for these files (see [Approve what a bot does](/docs/bots/#approve-what-a-bot-does)).

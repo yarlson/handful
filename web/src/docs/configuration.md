@@ -37,7 +37,7 @@ A value that a flag sets shows "Set by -effort", for example, and you cannot cha
 
 Each bot can have its own model and reasoning effort. Set them in the bot's **Settings**, in the **New bot** dialog, or ask Builder. A team can give its members defaults, in the team's **Settings** under **Member defaults**.
 
-Handful finds the model and the effort separately, in this order:
+For Claude Code, Handful finds the model and the effort separately, in this order:
 
 1. the bot's own value;
 2. in a team's chat, the team's default;
@@ -45,9 +45,9 @@ Handful finds the model and the effort separately, in this order:
 4. the environment, `ANTHROPIC_MODEL` or `CLAUDE_CODE_EFFORT_LEVEL`;
 5. otherwise Claude Code's own default.
 
-A bot on Codex or Antigravity uses only its own model and effort. Without them, the engine uses its own default.
+Claude Code accepts the aliases `fable`, `opus`, `sonnet` and `haiku`, or a full model ID. An alias always means the newest model of its family. The efforts are `low`, `medium`, `high`, `xhigh` and `max`.
 
-The models are the aliases `fable`, `opus`, `sonnet` and `haiku`, or a full model ID. An alias always means the newest model of its family. The efforts are `low`, `medium`, `high`, `xhigh` and `max`.
+A bot on Codex or Antigravity uses only its own model and effort. Choose a model from Handful's built-in list for that engine or select **Custom model ID…**. Your account may offer different models. Leave either setting at its default to use the engine's choice.
 
 - The chat header shows a bot's model, and a team's defaults. A team's or room's **Members** tab shows each member's values and where they come from. Point at a bot's name on a message to see the model and effort that wrote it, for example "Written with Opus · effort high".
 - The effort that you see is the one that Handful asked for. Claude Code does not report the level that it used. A model that does not support a level runs at the nearest lower one.

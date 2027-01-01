@@ -110,9 +110,48 @@ test("a member's chip names the member in its label only", () => {
   assert.notInclude(html, ">Triage")
 })
 
+test("a saved model is a preset only on the engine that offers it", () => {
+  for (const [engine, model, label] of [
+    ["codex", "gpt-6.3-astra", "GPT-6.3 Astra"],
+    ["codex", "gpt-6.2-astra", "GPT-6.2 Astra"],
+    ["codex", "gpt-6.2-sol", "GPT-6.2 Sol"],
+    ["codex", "gpt-6.1-terra", "GPT-6.1 Terra"],
+    ["codex", "gpt-6.1-sol", "GPT-6.1 Sol"],
+    ["codex", "gpt-6-astra", "GPT-6 Astra"],
+    ["codex", "gpt-6-sol", "GPT-6 Sol"],
+    ["codex", "gpt-6-luna", "GPT-6 Luna"],
+    ["codex", "gpt-5.6-luna", "GPT-5.6 Luna"],
+    ["antigravity", "gemini-4-neon", "Gemini Neon"],
+    ["antigravity", "gemini-4-carbon", "Gemini Carbon"],
+    ["antigravity", "gemini-helium", "Gemini Helium"],
+    ["antigravity", "gemini-4-hydrogen", "Gemini Hydrogen"],
+    ["antigravity", "gemini-pro-orchestrator-neon", "Orchestrator (Neon)"],
+    ["antigravity", "gemini-pro-orchestrator", "Orchestrator (Carbon)"],
+    ["antigravity", "claude-opus-5-5", "Claude Opus 5.5"],
+    ["antigravity", "claude-sonnet-5-5", "Claude Sonnet 5.5"],
+    ["codex", "gemini-4-neon", "Custom model ID…"],
+    ["antigravity", "gpt-6.3-astra", "Custom model ID…"],
+    ["claude", "claude-opus-5-5", "Custom model ID…"],
+  ] as const) {
+    const html = renderToStaticMarkup(
+      <ModelEffortFields
+        id="bot"
+        engine={engine}
+        model={model}
+        effort=""
+        onModel={() => {}}
+        onEffort={() => {}}
+        inherited={{ model: none, effort: none }}
+        defaults={null}
+      />,
+    )
+    assert.include(html, `>${label}</span>`, `${engine} model ${model}`)
+  }
+})
+
 test("a bot on Codex or Antigravity picks its engine's default or a custom ID, with no Claude value", () => {
   for (const [engine, name, example] of [
-    ["codex", "Codex", "gpt-5"],
+    ["codex", "Codex", "gpt-6.3-astra"],
     ["antigravity", "Antigravity", "gemini-4-hydrogen"],
   ] as const) {
     const fields = (model: string, effort: string) =>

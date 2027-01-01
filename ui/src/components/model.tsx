@@ -2,7 +2,6 @@ import { useEffect, useState, type ReactNode } from "react"
 import { AlertTriangle } from "lucide-react"
 import { Tooltip } from "radix-ui"
 import { api, type Engine } from "@/lib/api"
-import { onClaudeCode } from "@/lib/engines"
 import {
   chipLabel,
   chipText,
@@ -59,10 +58,35 @@ export const NOTHING_INHERITED: { model: Inherited; effort: Inherited } = {
   effort: { value: "", source: "claude-code" },
 }
 
+// ACP lists model IDs separately from effort levels, unlike the output of agy models.
+const MODEL_NAMES: Record<Exclude<Engine, "claude">, Record<string, string>> = {
+  codex: {
+    "gpt-6.3-astra": "GPT-6.3 Astra",
+    "gpt-6.2-astra": "GPT-6.2 Astra",
+    "gpt-6.2-sol": "GPT-6.2 Sol",
+    "gpt-6.1-terra": "GPT-6.1 Terra",
+    "gpt-6.1-sol": "GPT-6.1 Sol",
+    "gpt-6-astra": "GPT-6 Astra",
+    "gpt-6-sol": "GPT-6 Sol",
+    "gpt-6-luna": "GPT-6 Luna",
+    "gpt-5.6-luna": "GPT-5.6 Luna",
+  },
+  antigravity: {
+    "gemini-4-neon": "Gemini Neon",
+    "gemini-4-carbon": "Gemini Carbon",
+    "gemini-helium": "Gemini Helium",
+    "gemini-4-hydrogen": "Gemini Hydrogen",
+    "gemini-pro-orchestrator-neon": "Orchestrator (Neon)",
+    "gemini-pro-orchestrator": "Orchestrator (Carbon)",
+    "claude-opus-5-5": "Claude Opus 5.5",
+    "claude-sonnet-5-5": "Claude Sonnet 5.5",
+  },
+}
+
 // MODEL_EXAMPLES are the placeholders of the custom model field.
 const MODEL_EXAMPLES: Record<Engine, string> = {
   claude: "claude-opus-5-5",
-  codex: "gpt-5",
+  codex: "gpt-6.3-astra",
   antigravity: "gemini-4-hydrogen",
 }
 
@@ -94,13 +118,14 @@ export function ModelEffortFields({
   defaults: Defaults | null
   invalid?: string | null
 }) {
-  const claude = onClaudeCode(engine)
-  const aliases = claude ? (defaults?.modelAliases ?? FALLBACK_ALIASES) : []
+  const claude = engine === "claude"
+  const names = claude ? null : MODEL_NAMES[engine]
+  const models = names ? Object.keys(names) : (defaults?.modelAliases ?? FALLBACK_ALIASES)
   const from = claude ? inherited : NOTHING_INHERITED
   const levels = defaults?.effortLevels ?? ["low", "medium", "high", "xhigh", "max"]
-  // custom keeps the custom field open while its text is empty or happens to be an alias.
-  const [custom, setCustom] = useState(selectValue(model, aliases) === CUSTOM)
-  const shown = custom ? CUSTOM : selectValue(model, aliases)
+  // custom keeps the custom field open while its text is empty or matches a listed model.
+  const [custom, setCustom] = useState(selectValue(model, models) === CUSTOM)
+  const shown = custom ? CUSTOM : selectValue(model, models)
   const errorId = `${id}-model-error`
   return (
     <>
@@ -110,13 +135,13 @@ export function ModelEffortFields({
           id={`${id}-model`}
           value={shown}
           options={[
-            { value: "", label: defaultModelOption(from.model, aliases, engine) },
-            ...aliases.map((a) => ({ value: a, label: modelName(a, aliases) })),
+            { value: "", label: defaultModelOption(from.model, models, engine) },
+            ...models.map((value) => ({ value, label: names?.[value] ?? modelName(value, models) })),
             { value: CUSTOM, label: "Custom model ID…" },
           ]}
           onChange={(v) => {
             setCustom(v === CUSTOM)
-            onModel(v === CUSTOM ? (selectValue(model, aliases) === CUSTOM ? model : "") : v)
+            onModel(v === CUSTOM ? (selectValue(model, models) === CUSTOM ? model : "") : v)
           }}
         />
         {custom && (

@@ -1,6 +1,6 @@
 # Bots and rooms
 
-After this page, you can talk to a bot, answer its approval cards, and manage its memory, routines, skills and artifacts. You can also make a room where several bots talk with you. Teams have [their own page](/docs/teams/).
+After this page, you can talk to a bot, answer its approval cards, choose the engine it runs on, and manage its memory, routines, skills and artifacts. You can also make a room where several bots talk with you. Teams have [their own page](/docs/teams/).
 
 ## Builder
 
@@ -134,6 +134,31 @@ Open the bot panel, then **Settings**:
 - **Always allowed tools**, each with a × to take it back.
 - **Claude Code folder**, the full path of the bot's own Claude Code folder, with **Copy path**. Its `skills` folder holds the skills that only this bot uses (see [Skills](#skills)). The bot uses the login of your own Claude Code. If a bot says that it is not logged in, run `claude` in a terminal and log in with `/login`. With an API key, set `ANTHROPIC_API_KEY` in the environment that starts Handful.
 - "Delete bot", which deletes the bot's chat, its own memory, its routines and its folder. Shared memory and skills stay.
+
+## Engines
+
+A bot runs on Claude Code, OpenAI Codex or Google Antigravity. Choose its engine in the **Engine** list: in the **New bot** dialog, under **Engine, model and effort (optional)**, or later in the bot panel, under **Settings**. Without a choice, a bot runs on Claude Code. Handful always needs Claude Code. Codex and Antigravity are optional.
+
+Handful runs `codex-acp` for Codex and `agy` for Antigravity. When it does not find one, the list shows “Codex (not installed)” or “Antigravity (not installed)”, and you cannot choose it. A line under the list says what to install. Install it, then open the tab or the dialog again. If a program is not on your `PATH`, set its path under **Codex ACP adapter** or **Antigravity program** in Settings → **General** → **Advanced**. The path applies after a restart (see [The Settings page](/docs/configuration/#the-settings-page)).
+
+- To use Codex, install the [Codex CLI](https://developers.openai.com/codex) and its ACP adapter. Install the adapter with `npm install -g @agentclientprotocol/codex-acp`. Then run `codex login` in a terminal. With an API key, run `printenv OPENAI_API_KEY | codex login --with-api-key`. A bot cannot use a login that Codex keeps in the system keychain. If yours is there, set `cli_auth_credentials_store = "file"` in `~/.codex/config.toml` and run `codex login` again. When the bot is not signed in, its chat says the same.
+- To use Antigravity, install the [Antigravity CLI](https://antigravity.google). Then run `agy` in a terminal and choose Google sign-in. With a Gemini API key, set `modelProvider` to `gemini` in the bot's own settings file, `~/.handful/bots/<bot id>/antigravity/antigravity-cli/settings.json`, and set `GEMINI_API_KEY` in the environment that starts Handful. When the bot is not signed in, its chat names that file.
+
+Handful never touches your login. A change of engine applies from the bot's next turn, which starts a new session. The bot keeps its chat, memory, files and board work.
+
+A bot on Codex or Antigravity:
+
+- uses only its own model and effort, not the team or global defaults (see [Model and effort](/docs/configuration/#model-and-effort)). Without its own, it uses the engine's default.
+- asks you with an approval card before it writes a file, uses the network or runs a command that changes something. A bot on Codex runs commands that only read, such as `ls` or `git log`, without asking. A bot on Antigravity asks before every command. It reads or searches a file without a card when it names the file by its path, wherever the file is, and asks when it names no path or a path that starts with `~`.
+- is kept from Handful's secret files: [Handful's key](/docs/configuration/#handfuls-key), the sign-in tokens, `connectors.json` and the database. On Antigravity, Handful refuses a file read or search that names one of them by its path, but shows you a card when the path starts with `~` or the bot names no path. A command that you approve on Antigravity can read them, as on Claude Code. On Codex, every command runs in a sandbox that cannot read them, even a command that you approve.
+- can use the shared skills and its own skills. A bot on Codex runs `/<skill>` and `/compact`. A bot on Antigravity runs them only when Antigravity offers them as commands. Otherwise the text goes to the model as written.
+- has no `executor` helper, no background tasks and no idle compaction.
+- runs [routines](/docs/routines/) on their schedule and with **Run now** without text. An [event run](/docs/routines/#what-an-event-run-can-do), from text, a trigger URL or a GitHub event, needs a bot on Claude Code.
+- keeps working when your Claude usage reaches its limit. Handful does not track Codex or Antigravity plan limits.
+- shows its tokens in **Settings** → **Usage**, and a cost only when its engine reports one.
+- on Codex, loads your personal `config.toml`, `AGENTS.md`, skills and MCP servers from `~/.codex` and `~/.agents`. Your own Codex rules and hooks do not apply to bots. An MCP login that Codex keeps in `~/.codex/.credentials.json` does not work for a bot, but one in the system keychain does.
+- on Antigravity, does not load your rules, skills, MCP servers or hooks from `~/.gemini`: Handful gives each bot its own Antigravity folder, `~/.handful/bots/<bot id>/antigravity`. Your Antigravity sign-in still works.
+- on Codex, stops its turn when its working folder has a `.codex` folder, even an empty one. The chat names the folder to move or delete. Your own `~/.codex/config.toml` still applies.
 
 ## Rooms
 

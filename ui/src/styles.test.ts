@@ -113,3 +113,63 @@ test("the scan finds a focus ring of another width and passes the 3px ring", () 
 test("no control sets a focus ring of another width", () => {
   assert.deepEqual(sourceHits(OTHER_FOCUS_RING), [])
 })
+
+type Color = [number, number, number]
+
+// srgb is an oklch colour in sRGB, from the matrices of CSS Color 4.
+function srgb([l, c, h]: Color): Color {
+  const a = c * Math.cos((h * Math.PI) / 180)
+  const b = c * Math.sin((h * Math.PI) / 180)
+  const L = (l + 0.3963377774 * a + 0.2158037573 * b) ** 3
+  const M = (l - 0.1055613458 * a - 0.0638541728 * b) ** 3
+  const S = (l - 0.0894841775 * a - 1.291485548 * b) ** 3
+  const gamma = (v: number) => {
+    const clipped = Math.min(1, Math.max(0, v))
+    return clipped <= 0.0031308 ? 12.92 * clipped : 1.055 * clipped ** (1 / 2.4) - 0.055
+  }
+  return [
+    gamma(4.0767416621 * L - 3.3077115913 * M + 0.2309699292 * S),
+    gamma(-1.2684380046 * L + 2.6097574011 * M - 0.3413193965 * S),
+    gamma(-0.0041960863 * L - 0.7034186147 * M + 1.707614701 * S),
+  ]
+}
+
+// contrast is the WCAG 2 contrast ratio of two sRGB colours.
+function contrast(x: Color, y: Color): number {
+  const luminance = (color: Color) => {
+    const [r, g, b] = color.map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  const [dark, light] = [luminance(x), luminance(y)].toSorted((a, b) => a - b)
+  return (light + 0.05) / (dark + 0.05)
+}
+
+test("the contrast of white on black is 21, and of a known grey on white 4.54", () => {
+  assert.closeTo(contrast(srgb([1, 0, 0]), srgb([0, 0, 0])), 21, 0.01)
+  assert.closeTo(contrast([118 / 255, 118 / 255, 118 / 255], [1, 1, 1]), 4.54, 0.01)
+})
+
+test.each([":root {", ".dark {"])("each code colour is at least 4.5:1 on each background of a diff in %s", (theme) => {
+  const tokens = new Map<string, string>()
+  for (const selector of [":root {", theme])
+    for (const [, name, value] of block(selector).matchAll(/--([\w-]+):\s*([^;]+);/g)) tokens.set(name, value)
+  const color = (name: string): Color => {
+    const value = tokens.get(name) ?? ""
+    const alias = /^var\(--([\w-]+)\)$/.exec(value)
+    if (alias) return color(alias[1])
+    const parts = /^oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)$/.exec(value)
+    assert.isNotNull(parts, `--${name}: ${value} is not an opaque oklch colour`)
+    return srgb([Number(parts![1]), Number(parts![2]), Number(parts![3])])
+  }
+  const used = [...css.matchAll(/\.hljs-[^{}]*\{[^}]*?color: var\(--([\w-]+)\)/g)].map((m) => m[1])
+  assert.lengthOf(used, 10)
+  const tint = (name: string) => color(name).map((v, i) => v * 0.1 + color("muted")[i] * 0.9) as Color
+  const backgrounds = { added: tint("success"), removed: tint("destructive"), plain: color("muted") }
+  const low = ["foreground", ...used].flatMap((name) =>
+    Object.entries(backgrounds)
+      .map(([line, background]) => ({ line, ratio: contrast(color(name), background) }))
+      .filter(({ ratio }) => ratio < 4.5)
+      .map(({ line, ratio }) => `${name} on ${line}: ${ratio.toFixed(2)}`),
+  )
+  assert.deepEqual(low, [])
+})

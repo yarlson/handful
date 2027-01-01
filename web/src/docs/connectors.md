@@ -68,4 +68,4 @@ For example, Slack's MCP server works with Slack's public client for Claude Code
 ## What a connector can do
 
 - A bot asks you with an approval card before it calls a connector tool. "Always allow \<tool>” on the card is for that one tool of the server, not for the whole server.
-- `bots` chooses the bots that load a server. It does not hide the tokens from other bots. Claude Code's file tools cannot read `connectors.json` or the sign-in tokens, and neither can the file tools of bots on Antigravity or the commands of bots on Codex, also those that you allow. But every bot runs as your user, so a command that you allow to a bot on Claude Code or Antigravity can. See [Security and data](/security/).
+- `bots` chooses the bots that load a server. It does not hide the tokens from other bots. Claude Code's file tools cannot read `connectors.json` or the sign-in tokens, and neither can the file tools of bots on Antigravity or the commands of bots on Codex, not even those that you allow. But every bot runs as your user, so a command that you allow to a bot on Claude Code or Antigravity can. See [Security and data](/security/).

@@ -62,7 +62,7 @@ A bot reads files and searches the web without asking. Before it runs a command,
 - "Always allow \<tool>”, for example "Always allow Edit", lets this bot use this tool from now on without a card. A phone does not show this button.
 - **Deny** stops the call.
 
-A card that you do not answer expires after 4½ minutes. Bots run as your user, so a command that you allow can do anything that you can do. Read each card. [Security and data](/security/) has the whole list of limits.
+A card that you do not answer expires after 4½ minutes. Bots run as your user. On Claude Code and Antigravity, a command that you allow can do anything that you can do. On Codex, it stays in a sandbox: it can still change and delete your files, but it has network access only when its card asks for it. Read each card. [Security and data](/security/) has the whole list of limits.
 
 ### 4. Make a bot by hand
 

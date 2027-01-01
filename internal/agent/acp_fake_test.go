@@ -27,6 +27,11 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(runFakeACP(scenario, os.Args[1:], os.Stdin, os.Stdout))
 	}
+	// An engine program that lost FAKE_ACP must not run the tests: each run would start the next.
+	if len(os.Args) < 2 || !strings.HasPrefix(os.Args[1], "-test.") {
+		fmt.Fprintln(os.Stderr, "FAKE_ACP is not set; run the tests with go test")
+		os.Exit(2)
+	}
 	os.Exit(m.Run())
 }
 

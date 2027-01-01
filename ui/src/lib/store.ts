@@ -143,6 +143,7 @@ export function useHandful() {
       if (ev.type === "bots") {
         void refreshBots()
       } else if (ev.type === "state") {
+        // Stryker disable next-line all: the event stream runs only in a browser; withState has its own tests
         setBots(withState(ev))
       } else if (ev.type === "pause") {
         setPausedUntil(ev.pausedUntil ?? null)

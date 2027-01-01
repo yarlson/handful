@@ -82,7 +82,7 @@ Claude Code loads the file itself, because every bot works in a folder inside `~
 - To give one bot a file from elsewhere, import it in the bot's own `CLAUDE.md` with a line of `@` and the file's full path, for example `@/Users/me/.handful/rules/review.md`. An import in a file in `~/.handful` of a file outside the bot's working folder does not load.
 - A change applies from each bot's next turn.
 - The `CLAUDE.md` and `AGENTS.md` files and rules in your home folder, in `~/.claude` and in the folders above `~/.handful` do not reach bots. A bot on Codex also loads `AGENTS.md` from `~/.codex` and from the repository root down to its working folder. A bot on Antigravity loads `AGENTS.md` and `GEMINI.md` from its working folder and the folders above it up to a repository root. Your `~/.gemini/` folder does not reach bots.
-- A bot on Codex loads your settings in `~/.codex`, but your Codex allow rules and hooks do not apply to it. It also cannot use a Codex login that is kept in the keychain, or an MCP login that is kept in `~/.codex/.credentials.json`. When its working folder has a `.codex` folder, even an empty one, the turn stops, and the chat names the folder to move or delete.
+- A bot on Codex loads your settings in `~/.codex`, but your Codex rules and hooks do not apply to it. It also cannot use a Codex login that is kept in the keychain, or an MCP login that is kept in `~/.codex/.credentials.json`. When its working folder has a `.codex` folder, even an empty one, the turn stops, and the chat names the folder to move or delete.
 
 ## config.json
 

@@ -49,9 +49,12 @@ function signatureMode() {
 // createUpdater makes the updater. isTrusted(event) reports whether an IPC
 // call comes from the main frame of the app's page; onStateChange runs after
 // each change, for example to rebuild the menu. configFile() returns the
-// path of config.json, which can change while the app runs. apiKey() returns
-// the local API's key or null.
-function createUpdater({ serverURL, configFile, isTrusted, isAppURL, onStateChange, getWindow, apiKey }) {
+// path of config.json, which can change while the app runs. mayDiscard()
+// asks about the page's unsaved edits and returns whether to go on;
+// isAsking() reports whether a question about them is open. hideWindow()
+// puts the window away and returns whether it did. apiKey() returns the
+// local API's key or null.
+function createUpdater({ serverURL, configFile, isTrusted, isAppURL, onStateChange, mayDiscard, isAsking, hideWindow, apiKey }) {
   const api = serverAPI(serverURL, fetch, apiKey)
   const model = new UpdaterModel({
     current: app.getVersion(),
@@ -116,6 +119,12 @@ function createUpdater({ serverURL, configFile, isTrusted, isAppURL, onStateChan
       installing = false
       model.installFailed(err)
     })
+    // Squirrel.Mac can still quit the app after installTimeout. A window that
+    // then refuses to close leaves the install waiting for the next close, so
+    // from here on no window refuses.
+    require("electron").autoUpdater.on("before-quit-for-update", () => {
+      installing = true
+    })
   }
 
   async function check(manual) {
@@ -174,9 +183,17 @@ function createUpdater({ serverURL, configFile, isTrusted, isAppURL, onStateChan
   }
 
   // install quits the app, installs the downloaded update and opens the app
-  // again. Its before-quit passes, since installing is set.
+  // again. Its before-quit passes, since installing is set. It asks about
+  // unsaved edits before it starts, because a window that refuses to close
+  // would leave the install half done. Keep editing keeps the update ready and
+  // lets the bots go on. The poll also runs while another question about the
+  // edits is open; it tries again after the answer.
   function install() {
-    if (mode !== "auto" || installing) return
+    if (mode !== "auto" || installing || isAsking()) return
+    if (!mayDiscard()) {
+      if (model.phase === "waiting" || model.phase === "limit") void cancelUpdate()
+      return
+    }
     installing = true
     model.restarting()
     // Squirrel.Mac quits the app within seconds; if it neither quits nor
@@ -262,9 +279,9 @@ function createUpdater({ serverURL, configFile, isTrusted, isAppURL, onStateChan
 
   async function chooseOnBots(choice) {
     if (choice === "Update when they finish") {
-      getWindow()?.hide()
-      await updateWhenIdle()
+      if (hideWindow()) await updateWhenIdle()
     } else if (choice === "Quit and update later") {
+      if (!mayDiscard()) return
       if (model.phase === "waiting" || model.phase === "limit") await api.undrain()
       quitting = true
       app.quit()
@@ -314,6 +331,9 @@ function createUpdater({ serverURL, configFile, isTrusted, isAppURL, onStateChan
       }[item.action]
       return { id: "updates", label: item.label, enabled: item.enabled, click }
     },
+    // isLeaving reports whether the app quits with the user's consent, after
+    // the question about unsaved edits.
+    isLeaving: () => installing || quitting,
     // handleBeforeQuit asks about a ready update at ⌘Q. Installing quits the
     // app too, so it passes then, and after the user chose to quit.
     handleBeforeQuit(event) {

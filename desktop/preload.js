@@ -1,7 +1,8 @@
 // The bridges between the page and the main process: window.handfulUpdater
-// for the updater, window.handfulSettings for the Settings page, and the
-// page's handful:pair-request event for the Dock badge. The main
-// process answers only the main frame of the server's page.
+// for the updater, window.handfulSettings for the Settings page,
+// window.handfulUnsaved for unsaved bot settings, and the page's
+// handful:pair-request event for the Dock badge. The main process answers
+// only the main frame of the server's page.
 const { contextBridge, ipcRenderer } = require("electron")
 
 // The same list as bridgeMethods in updater.js. A sandboxed preload can
@@ -47,6 +48,13 @@ contextBridge.exposeInMainWorld("handfulSettings", {
   revealFile: () => ipcRenderer.invoke("settings:revealFile"),
   revealLog: () => ipcRenderer.invoke("settings:revealLog"),
   showYarGPTApp: () => ipcRenderer.invoke("settings:showYarGPTApp"),
+})
+
+// The page reports whether it holds unsaved edits. This object also tells the
+// page that the app asks when beforeunload refuses (unsaved-edits.js); in an
+// app without it, a refused reload or close does nothing, without a word.
+contextBridge.exposeInMainWorld("handfulUnsaved", {
+  change: (unsaved) => ipcRenderer.send("unsaved:change", unsaved === true),
 })
 
 // The page fires handful:pair-request with detail 1 while a phone waits to

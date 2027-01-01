@@ -14,6 +14,7 @@ const { createOldServerGate, launchctlRunner } = require("./manual-move")
 const { createPairBadge, createPairWatch } = require("./pair-badge")
 const { lastStartupErrorIn, runServerErrorAction, serverErrorDialog } = require("./server-log")
 const { createSettingsBridge, registerSettingsIPC, settingsAPI } = require("./settings-bridge")
+const { createUnsavedEdits } = require("./unsaved-edits")
 const { createUpdater } = require("./updater")
 const { bundleChangeAction, finishingTurnsText, serverVersionAction } = require("./updater-state")
 const { runningOf, serverAPI } = require("./updater-io")
@@ -55,6 +56,17 @@ let quitRequested = false
 // app's page; the updater and the settings bridge answer only it.
 const isTrusted = (event) => isTrustedFrame(event.senderFrame?.url, !!event.senderFrame && event.senderFrame.parent === null)
 
+// The question before the page's unsaved bot settings are dropped. It is a
+// sheet of the window, so a hidden or minimized window shows first.
+const unsavedEdits = createUnsavedEdits({
+  showDialog: (options) => {
+    if (window.isMinimized()) window.restore()
+    window.show()
+    return dialog.showMessageBoxSync(window, options)
+  },
+  isLeaving: () => updater.isLeaving(),
+})
+
 const updater = createUpdater({
   serverURL,
   configFile,
@@ -63,7 +75,9 @@ const updater = createUpdater({
   onStateChange: () => {
     if (app.isReady()) Menu.setApplicationMenu(buildMenu())
   },
-  getWindow: () => window,
+  mayDiscard: unsavedEdits.mayDiscard,
+  isAsking: unsavedEdits.isAsking,
+  hideWindow,
   apiKey,
 })
 
@@ -136,6 +150,9 @@ if (!app.requestSingleInstanceLock()) {
     registerSettingsIPC(ipcMain, settingsBridge, isTrusted)
     ipcMain.on("pair:change", (event, waiting) => {
       if (isTrusted(event)) pairBadge.change(waiting)
+    })
+    ipcMain.on("unsaved:change", (event, unsaved) => {
+      if (isTrusted(event)) unsavedEdits.change(unsaved)
     })
     void updater.start().catch((err) => console.error("start the updater:", err))
     session.defaultSession.setPermissionRequestHandler((_contents, permission, callback, details) =>
@@ -374,8 +391,10 @@ async function openWindow() {
   window.webContents.on("did-start-navigation", (details) => {
     if (details.isMainFrame && !details.isSameDocument) pairBadge.reset()
   })
+  guardUnsavedEdits(window)
   window.on("closed", () => {
     window = null
+    unsavedEdits.change(false)
     pairWatch.start()
   })
   routeLinks(window.webContents)
@@ -388,6 +407,29 @@ async function openWindow() {
     window.destroy()
     throw err
   }
+  return true
+}
+
+// guardUnsavedEdits asks when the window's page refuses to unload, and forgets
+// the edits of a page that is gone.
+function guardUnsavedEdits(opened) {
+  const contents = opened.webContents
+  opened.on("close", (event) => unsavedEdits.handleClose(event))
+  contents.on("will-prevent-unload", (event) => unsavedEdits.handlePreventUnload(event))
+  contents.on("did-navigate", () => unsavedEdits.change(false))
+  contents.on("render-process-gone", () => unsavedEdits.change(false))
+}
+
+// hideWindow puts the window away while an update waits for the bots, and
+// returns whether it did. Unsaved edits would stop that update later, when
+// the user is away, so it asks now, and Discard closes the window.
+function hideWindow() {
+  if (!unsavedEdits.any()) {
+    window?.hide()
+    return true
+  }
+  if (!unsavedEdits.mayDiscard()) return false
+  window.destroy()
   return true
 }
 
